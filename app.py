@@ -22,6 +22,7 @@ import streamlit as st
 from pipeline.conditioning import condition_image
 from pipeline.extraction_medgemma import extract_fields
 from pipeline.ocr_baseline import run_ocr
+from pipeline.ocr_indic_easyocr import run_indic_ocr
 
 st.set_page_config(page_title="Phase 1 OCR demo", layout="wide")
 st.title("Phase 1 OCR demo")
@@ -54,11 +55,24 @@ if uploaded is not None:
     with st.spinner("Running docTR OCR (S1 baseline)..."):
         result = run_ocr(conditioned)
 
-    st.subheader("Recognized text")
-    st.text(result["text"] or "(no text detected)")
+    with st.spinner("Running EasyOCR Hindi (Indic HTR spike)..."):
+        indic_result = run_indic_ocr(conditioned)
 
-    with st.expander("Raw docTR export"):
-        st.json(result["export"])
+    text_col1, text_col2 = st.columns(2)
+    with text_col1:
+        st.subheader("Recognized text -- docTR (Latin script)")
+        st.text(result["text"] or "(no text detected)")
+        with st.expander("Raw docTR export"):
+            st.json(result["export"])
+
+    with text_col2:
+        st.subheader("Recognized text -- EasyOCR Hindi (Devanagari, spike)")
+        st.caption(
+            "Indic HTR spike (spec Section 6) -- printed-text-oriented model "
+            "applied to handwriting, so expect real but imperfect accuracy. "
+            "Not yet wired into S2 script routing or S3 extraction."
+        )
+        st.text(indic_result["text"] or "(no text detected)")
 
     st.subheader("Structured extraction (MedGemma prototype)")
     st.caption(

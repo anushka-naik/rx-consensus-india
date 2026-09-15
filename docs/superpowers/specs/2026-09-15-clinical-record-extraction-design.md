@@ -153,6 +153,21 @@ pre-committed): drop the Indic leg and narrow the paper's scope to
 English-language records, or substitute a different pretrained Indic HTR
 checkpoint if one surfaces during the spike.
 
+**Spike 1 status (2026-09-15):** confirmed vanilla `python-doctr`
+(PyPI) is Latin-script only — tested against a real handwritten
+Devanagari sample and it fabricated plausible-looking Latin garbage
+rather than failing loudly. As a fast fallback (not yet the final S1
+Indic leg), EasyOCR's pretrained Hindi model was tried on the same
+sample: it produced genuine Devanagari output with partial but real
+accuracy (several words recognizable, e.g. "वंदे मातरम्" / "सुजलाम्
+सुफलाम्" came through close to correct) — CPU-only, no training,
+`pip install easyocr`. This de-risks "does any usable Indic HTR path
+exist" but doesn't close the spike: EasyOCR's Devanagari model is
+printed-text-oriented, so PLATTER / the doctr `indic`/`ihtr` branch
+remain worth trying for a handwriting-specific accuracy upgrade when
+there's time; EasyOCR is the safe fallback if that doesn't pan out.
+Prototype: `src/pipeline/ocr_indic_easyocr.py`.
+
 ## 7. Team & Timeline
 
 - **Anushka — S0–S2 + data:** document conditioning, the OCR bank

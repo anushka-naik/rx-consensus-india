@@ -105,7 +105,35 @@ Conformance rate is reported as a headline metric.
 Streamlit, confidence-gated: fields below the confidence threshold are
 blocked from export until a human confirms them.
 
-## 5. De-risking Plan (Week 1)
+## 5. Phased Implementation
+
+The full design above (7-engine bank, VLM adjudication, lexicon
+correction, FHIR/ABDM validation, confidence-gated UI) is the target
+architecture, but it is not the build order. Given advisor check-ins and
+the need to demonstrate progress early, implementation proceeds in
+phases against a walking skeleton rather than building each stage to
+full spec before the next starts:
+
+- **Phase 1 (MVP / first demo):** S0 conditioning (OpenCV deskew +
+  binarization) feeding a single OCR engine — plain pretrained docTR
+  (`ocr_predictor`, `pretrained=True`) — on a handful of photographed
+  samples, with raw recognized text as output. No ensemble, no
+  arbitration, no VLM, no FHIR mapping yet. Purpose: prove the
+  input→OCR path works end-to-end on real photographs and gives a
+  concrete artifact to show.
+- **Phase 2:** expand S1 to the full 7-engine bank (including script
+  routing) and build out S2 arbitration (ROVER voting + lexicon
+  correction first; VLM adjudication is the last piece added within
+  this phase, per the earlier decision to defer VLM work — see Section
+  6 below).
+- **Phase 3:** S3 extraction, S4 FHIR/ABDM validation, S5 UI, per the
+  design in Section 4.
+
+VLM usage stays part of the target design (S1 bank slot + S2 adjudication,
+per Section 4) but is explicitly deferred out of Phase 1 and early Phase 2
+work — specific sourcing (local vs. API) is still open, see Section 9.
+
+## 6. De-risking Plan (Week 1)
 
 Two feasibility spikes run before the rest of the pipeline depends on
 their outcome:
@@ -125,7 +153,7 @@ pre-committed): drop the Indic leg and narrow the paper's scope to
 English-language records, or substitute a different pretrained Indic HTR
 checkpoint if one surfaces during the spike.
 
-## 6. Team & Timeline
+## 7. Team & Timeline
 
 - **Anushka — S0–S2 + data:** document conditioning, the OCR bank
   (including script routing), arbitration, and authoring the corpus.
@@ -135,7 +163,7 @@ checkpoint if one surfaces during the spike.
   isn't built against an unverified assumption about Indic HTR
   availability.
 
-## 7. Validation & Success Metrics
+## 8. Validation & Success Metrics
 
 - Per-field precision/recall against self-authored ground truth
   (patient, conditions, medications, vitals, allergies).
@@ -146,7 +174,7 @@ checkpoint if one surfaces during the spike.
   time allows — not committed, since corpus size is small enough that
   full-bank runs are cheap.
 
-## 8. Non-Goals / Out of Scope
+## 9. Non-Goals / Out of Scope
 
 - No model training or fine-tuning of any component.
 - No general document layout detection — freeform layout is handled via
@@ -157,12 +185,20 @@ checkpoint if one surfaces during the spike.
   content profile described in Section 3 (e.g. fully vernacular running
   text was not designed for).
 
-## 9. Open Risks to Monitor
+## 10. Open Risks to Monitor
 
-- Indic HTR checkpoint/CPU-speed feasibility (Section 5, spike 1) — the
+- Indic HTR checkpoint/CPU-speed feasibility (Section 6, spike 1) — the
   single highest-impact unknown in the design.
-- Two-API-VLM dependency introduces cost, rate-limit, and reproducibility
-  considerations for the paper (model versions can change over time);
-  worth pinning specific model versions/dates in the eventual writeup.
+- VLM sourcing is not yet finalized — discussed direction is local Ollama
+  vision model(s) filling the S1 bank slot(s) (free, reproducible, fine
+  for ensemble diversity) with one frontier API VLM reserved for S2's
+  high-entropy adjudication (where reader strength matters most), but
+  this hasn't been confirmed or added to Section 4/6 yet. Since VLM work
+  is deferred to Phase 2 (Section 5), this can be settled after the
+  advisor check-in rather than blocking it.
+- If a frontier API VLM is used anywhere, note cost, rate-limit, and
+  reproducibility considerations for the paper (model versions can
+  change over time); worth pinning specific model versions/dates in the
+  eventual writeup.
 - Small corpus and two-writer distribution limit how strongly
   generalization claims can be stated (disclosed, not solved).

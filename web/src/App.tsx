@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { fetchBlocks, startRun, streamEvents, type BlockMeta, type RunEvent } from "./api";
 import { PipelineGraph, computeEnabledBlocks, type GraphState } from "./PipelineGraph";
+import { OutputPanel } from "./OutputPanel";
 
 const EMPTY_GRAPH_STATE: GraphState = { status: {}, output: {}, error: {} };
 
@@ -12,6 +13,7 @@ export default function App() {
   const [graphState, setGraphState] = useState<GraphState>(EMPTY_GRAPH_STATE);
   const [running, setRunning] = useState(false);
   const [runId, setRunId] = useState<string | null>(null);
+  const [selectedBlockId, setSelectedBlockId] = useState<string | null>(null);
 
   useEffect(() => {
     fetchBlocks()
@@ -93,7 +95,12 @@ export default function App() {
           setSelectedVariant((prev) => ({ ...prev, [slot]: blockId }))
         }
         graphState={graphState}
-        onNodeClick={() => {}}
+        onNodeClick={setSelectedBlockId}
+      />
+      <OutputPanel
+        block={blocks.find((b) => b.id === selectedBlockId) ?? null}
+        graphState={graphState}
+        onClose={() => setSelectedBlockId(null)}
       />
     </div>
   );

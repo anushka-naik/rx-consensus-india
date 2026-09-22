@@ -1,32 +1,25 @@
-# React + TypeScript + Vite
+# Pipeline demo frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+Throwaway demo UI for the Phase 1/2 pipeline (see
+`docs/superpowers/specs/2026-09-22-pipeline-demo-web-app-design.md`).
+Not the target S5 UI.
 
-Currently, two official plugins are available:
+## Running locally
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+Two servers, in two terminals, from the repo root:
 
-## React Compiler
+    # Terminal 1 -- API
+    source .venv/bin/activate
+    uvicorn api.main:app --reload --port 8000
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+    # Terminal 2 -- frontend
+    cd web
+    npm run dev
 
-## Expanding the Oxlint configuration
+Open http://localhost:5173. The Vite dev server proxies `/api/*` to
+`http://localhost:8000` (see `vite.config.ts`).
 
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `oxlint-tsgolint` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
-```
-
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+MedGemma extraction blocks require a local Ollama server running the
+`medgemma` model (`ollama pull medgemma`); if it's not running, those
+two blocks turn red with the connection error instead of blocking the
+rest of the run.

@@ -20,7 +20,7 @@ import requests
 import streamlit as st
 
 from pipeline.conditioning import condition_image
-from pipeline.extraction_medgemma import extract_fields
+from pipeline.extraction_medgemma import extract_fields, extract_fields_from_image
 from pipeline.ocr_baseline import run_ocr
 from pipeline.ocr_indic_easyocr import run_indic_ocr
 
@@ -74,20 +74,44 @@ if uploaded is not None:
         )
         st.text(indic_result["text"] or "(no text detected)")
 
+    def _run_extraction(label: str, text: str):
+        if not text:
+            st.info("No OCR text to extract from.")
+            return
+        with st.spinner(f"Running MedGemma extraction on {label} text..."):
+            try:
+                st.json(extract_fields(text))
+            except requests.exceptions.RequestException as exc:
+                st.json({"error": f"could not reach Ollama server: {exc}"})
+
     st.subheader("Structured extraction (MedGemma prototype)")
     st.caption(
         "S3 prototype -- LLM-based extraction via local MedGemma/Ollama. "
-        "No S2 arbitration yet, so this runs on raw docTR text; scispaCy/"
-        "medspaCy baselines from the spec aren't wired in yet either."
+        "No S2 arbitration yet, so each OCR-text panel runs on raw "
+        "single-engine OCR text; scispaCy/medspaCy baselines from the spec "
+        "aren't wired in yet either. The extraction prompt is written for "
+        "English clinical content, so the Devanagari panel is itself part "
+        "of the spike -- MedGemma was never designed/tested for this input."
     )
-    if result["text"]:
-        with st.spinner("Running MedGemma extraction..."):
+    extract_col1, extract_col2, extract_col3 = st.columns(3)
+    with extract_col1:
+        st.caption("From docTR (Latin) text")
+        _run_extraction("docTR", result["text"])
+    with extract_col2:
+        st.caption("From EasyOCR Hindi (Devanagari) text")
+        _run_extraction("EasyOCR Hindi", indic_result["text"])
+    with extract_col3:
+        st.caption("Direct from image (no OCR, spike)")
+        st.caption(
+            "Bypasses OCR entirely -- the conditioned image goes straight "
+            "to MedGemma's vision encoder, which was trained on medical "
+            "imaging, not photographed handwriting. Comparison baseline "
+            "for the OCR-then-extract panels, not an expected win."
+        )
+        with st.spinner("Running MedGemma extraction directly on image..."):
             try:
-                fields = extract_fields(result["text"])
+                st.json(extract_fields_from_image(conditioned))
             except requests.exceptions.RequestException as exc:
-                fields = {"error": f"could not reach Ollama server: {exc}"}
-        st.json(fields)
-    else:
-        st.info("No OCR text to extract from.")
+                st.json({"error": f"could not reach Ollama server: {exc}"})
 else:
     st.info("Upload a photo to run it through S0 conditioning + docTR OCR.")

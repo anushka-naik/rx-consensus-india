@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { fetchBlocks, startRun, streamEvents, type BlockMeta, type RunEvent } from "./api";
-import { PipelineGraph, computeEnabledBlocks, type GraphState } from "./PipelineGraph";
+import { PipelineGraph, defaultEnabledBlocks, type GraphState } from "./PipelineGraph";
 import { OutputPanel } from "./OutputPanel";
 import { colors, fonts } from "./theme";
 
@@ -8,7 +8,7 @@ const EMPTY_GRAPH_STATE: GraphState = { status: {}, output: {}, error: {} };
 
 export default function App() {
   const [blocks, setBlocks] = useState<BlockMeta[]>([]);
-  const [selectedVariant, setSelectedVariant] = useState<Record<string, string>>({});
+  const [enabledBlocks, setEnabledBlocks] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const [graphState, setGraphState] = useState<GraphState>(EMPTY_GRAPH_STATE);
@@ -20,19 +20,19 @@ export default function App() {
     fetchBlocks()
       .then((fetched) => {
         setBlocks(fetched);
-        const defaults: Record<string, string> = {};
-        for (const b of fetched) {
-          if (b.slot && !(b.slot in defaults)) defaults[b.slot] = b.id;
-        }
-        setSelectedVariant(defaults);
+        setEnabledBlocks(defaultEnabledBlocks(fetched));
       })
       .catch((e) => setError(String(e)));
   }, []);
 
-  const enabledBlocks = useMemo(
-    () => computeEnabledBlocks(blocks, selectedVariant),
-    [blocks, selectedVariant]
-  );
+  function toggleBlock(blockId: string) {
+    setEnabledBlocks((prev) => {
+      const next = new Set(prev);
+      if (next.has(blockId)) next.delete(blockId);
+      else next.add(blockId);
+      return next;
+    });
+  }
 
   function applyEvent(event: RunEvent) {
     if (event.status === "complete") {
@@ -61,7 +61,7 @@ export default function App() {
     setGraphState(EMPTY_GRAPH_STATE);
     setRunning(true);
     try {
-      const id = await startRun(file, enabledBlocks);
+      const id = await startRun(file, [...enabledBlocks]);
       setRunId(id);
       streamEvents(id, applyEvent, () => setError("Lost connection to run events"));
     } catch (e) {
@@ -107,7 +107,7 @@ export default function App() {
             Phase 1 pipeline demo
           </h1>
           <p style={{ margin: "2px 0 0", fontSize: 12, color: colors.textMuted }}>
-            {enabledBlocks.length > 0 ? enabledBlocks.join(", ") : "no blocks enabled"}
+            {enabledBlocks.size > 0 ? [...enabledBlocks].join(", ") : "no blocks enabled"}
           </p>
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
@@ -126,10 +126,8 @@ export default function App() {
       <main style={{ flex: 1, minHeight: 0 }}>
         <PipelineGraph
           blocks={blocks}
-          selectedVariant={selectedVariant}
-          onSelectVariant={(slot, blockId) =>
-            setSelectedVariant((prev) => ({ ...prev, [slot]: blockId }))
-          }
+          enabledBlocks={enabledBlocks}
+          onToggle={toggleBlock}
           graphState={graphState}
           onNodeClick={setSelectedBlockId}
         />

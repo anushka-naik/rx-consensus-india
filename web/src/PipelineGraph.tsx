@@ -5,6 +5,7 @@ import type { BlockMeta, BlockStatus } from "./api";
 import { ConditionNode } from "./nodes/ConditionNode";
 import { OcrNode } from "./nodes/OcrNode";
 import { ExtractNode } from "./nodes/ExtractNode";
+import { colors } from "./theme";
 
 const nodeTypes = {
   condition: ConditionNode,
@@ -14,8 +15,8 @@ const nodeTypes = {
 
 const COLUMN_X: Record<BlockMeta["kind"], number> = {
   condition: 0,
-  ocr: 320,
-  extract: 640,
+  ocr: 340,
+  extract: 680,
 };
 
 export interface GraphState {
@@ -64,7 +65,7 @@ export function PipelineGraph({
       return {
         id: b.id,
         type: b.kind,
-        position: { x: COLUMN_X[b.kind], y: row * 140 },
+        position: { x: COLUMN_X[b.kind], y: row * 150 },
         data: {
           id: b.id,
           label: b.label,
@@ -79,21 +80,25 @@ export function PipelineGraph({
     });
 
     const edges: Edge[] = blocks.flatMap((b) =>
-      b.depends_on.map((dep) => ({
-        id: `${dep}->${b.id}`,
-        source: dep,
-        target: b.id,
-        animated: graphState.status[b.id] === "running",
-      }))
+      b.depends_on.map((dep) => {
+        const running = graphState.status[b.id] === "running";
+        return {
+          id: `${dep}->${b.id}`,
+          source: dep,
+          target: b.id,
+          animated: running,
+          style: { stroke: running ? colors.status.running : colors.borderStrong },
+        };
+      })
     );
 
     return { nodes, edges };
   }, [blocks, isEnabled, graphState, onSelectVariant, onNodeClick]);
 
   return (
-    <div style={{ height: "70vh" }}>
-      <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} fitView>
-        <Background />
+    <div style={{ height: "100%", background: colors.canvas }}>
+      <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} colorMode="dark" fitView>
+        <Background color={colors.border} gap={24} />
       </ReactFlow>
     </div>
   );

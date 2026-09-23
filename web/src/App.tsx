@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { fetchBlocks, startRun, streamEvents, type BlockMeta, type RunEvent } from "./api";
 import { PipelineGraph, computeEnabledBlocks, type GraphState } from "./PipelineGraph";
 import { OutputPanel } from "./OutputPanel";
+import { colors, fonts } from "./theme";
 
 const EMPTY_GRAPH_STATE: GraphState = { status: {}, output: {}, error: {} };
 
@@ -69,34 +70,71 @@ export default function App() {
     }
   }
 
-  if (error)
+  if (error) {
     return (
-      <div>
-        {error} {runId && <button onClick={reconnect}>Reconnect</button>}
+      <div style={statusScreenStyle}>
+        <p style={{ margin: 0, fontSize: 13, color: colors.status.error }}>{error}</p>
+        {runId && (
+          <button onClick={reconnect} style={{ ...runButtonStyle(false, false), marginTop: 12 }}>
+            Reconnect
+          </button>
+        )}
       </div>
     );
-  if (blocks.length === 0) return <div>Loading pipeline…</div>;
+  }
+  if (blocks.length === 0) {
+    return (
+      <div style={statusScreenStyle}>
+        <p style={{ margin: 0, fontSize: 13, color: colors.textMuted }}>Loading pipeline…</p>
+      </div>
+    );
+  }
 
   return (
-    <div>
-      <h1>Phase 1 pipeline demo</h1>
-      <input
-        type="file"
-        accept="image/png,image/jpeg"
-        onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-      />
-      <button onClick={handleRun} disabled={!file || running}>
-        {running ? "Running…" : "Run"}
-      </button>
-      <PipelineGraph
-        blocks={blocks}
-        selectedVariant={selectedVariant}
-        onSelectVariant={(slot, blockId) =>
-          setSelectedVariant((prev) => ({ ...prev, [slot]: blockId }))
-        }
-        graphState={graphState}
-        onNodeClick={setSelectedBlockId}
-      />
+    <div style={{ height: "100vh", display: "flex", flexDirection: "column", background: colors.canvas }}>
+      <header
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          padding: "14px 20px",
+          borderBottom: `1px solid ${colors.border}`,
+          flexShrink: 0,
+        }}
+      >
+        <div>
+          <h1 style={{ margin: 0, fontSize: 16, fontWeight: 600, color: colors.text, fontFamily: fonts.sans }}>
+            Phase 1 pipeline demo
+          </h1>
+          <p style={{ margin: "2px 0 0", fontSize: 12, color: colors.textMuted }}>
+            {enabledBlocks.length > 0 ? enabledBlocks.join(", ") : "no blocks enabled"}
+          </p>
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <input
+            type="file"
+            accept="image/png,image/jpeg"
+            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+            style={{ fontSize: 12, color: colors.textMuted, fontFamily: fonts.sans }}
+          />
+          <button onClick={handleRun} disabled={!file || running} style={runButtonStyle(running, !file)}>
+            {running ? "Running…" : "Run"}
+          </button>
+        </div>
+      </header>
+
+      <main style={{ flex: 1, minHeight: 0 }}>
+        <PipelineGraph
+          blocks={blocks}
+          selectedVariant={selectedVariant}
+          onSelectVariant={(slot, blockId) =>
+            setSelectedVariant((prev) => ({ ...prev, [slot]: blockId }))
+          }
+          graphState={graphState}
+          onNodeClick={setSelectedBlockId}
+        />
+      </main>
+
       <OutputPanel
         block={blocks.find((b) => b.id === selectedBlockId) ?? null}
         graphState={graphState}
@@ -104,4 +142,28 @@ export default function App() {
       />
     </div>
   );
+}
+
+const statusScreenStyle: CSSProperties = {
+  height: "100vh",
+  display: "flex",
+  flexDirection: "column",
+  alignItems: "center",
+  justifyContent: "center",
+  background: colors.canvas,
+  fontFamily: fonts.sans,
+};
+
+function runButtonStyle(running: boolean, disabled: boolean): CSSProperties {
+  return {
+    fontFamily: fonts.sans,
+    fontSize: 13,
+    fontWeight: 600,
+    color: disabled ? colors.textMuted : colors.canvas,
+    background: disabled ? colors.surfaceRaised : running ? colors.status.running : colors.accent,
+    border: "none",
+    borderRadius: 5,
+    padding: "7px 16px",
+    cursor: disabled ? "not-allowed" : "pointer",
+  };
 }

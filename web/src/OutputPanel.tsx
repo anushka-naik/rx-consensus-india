@@ -1,112 +1,436 @@
-import type { CSSProperties } from "react";
-import type { BlockMeta } from "./api";
+import { Fragment, type CSSProperties } from "react";
+import type { AgreementOutput, AgreementRow, BlockMeta, TranslateOutput } from "./api";
+import { blockCopy, SOURCE_NAMES } from "./blockCopy";
 import type { GraphState } from "./PipelineGraph";
-import { colors, fonts } from "./theme";
+import { agreementColors, colors, fonts, shadow } from "./theme";
 
 interface Props {
   block: BlockMeta | null;
+  blocks: BlockMeta[];
   graphState: GraphState;
   onClose: () => void;
 }
 
-export function OutputPanel({ block, graphState, onClose }: Props) {
+export function OutputPanel({ block, blocks, graphState, onClose }: Props) {
   if (!block) return null;
 
   const error = graphState.error[block.id];
+  const status = graphState.status[block.id] ?? "idle";
   const output = graphState.output[block.id] as Record<string, unknown> | undefined;
+  const copy = blockCopy(block);
 
   return (
-    <div
+    <aside
+      aria-label={`${copy.title} output`}
       style={{
         position: "fixed",
         right: 0,
         top: 0,
         bottom: 0,
-        width: 420,
+        width: block.kind === "agree" ? 860 : 460,
         maxWidth: "100%",
         background: colors.surface,
         borderLeft: `1px solid ${colors.border}`,
+        boxShadow: shadow.sheet,
         display: "flex",
         flexDirection: "column",
         fontFamily: fonts.sans,
+        color: colors.text,
+        zIndex: 10,
       }}
     >
       <div
         style={{
           display: "flex",
-          alignItems: "center",
+          alignItems: "flex-start",
           justifyContent: "space-between",
-          padding: "14px 16px",
+          gap: 16,
+          padding: "20px 24px 16px",
           borderBottom: `1px solid ${colors.border}`,
           flexShrink: 0,
         }}
       >
-        <h2 style={{ margin: 0, fontSize: 14, fontWeight: 600, color: colors.text }}>
-          {block.label}
-        </h2>
+        <div>
+          <h2 style={{ margin: 0, fontSize: 17, fontWeight: 700 }}>{copy.title}</h2>
+          {copy.caption && (
+            <p style={{ margin: "3px 0 0", fontSize: 13, color: colors.textMuted }}>{copy.caption}</p>
+          )}
+        </div>
         <button onClick={onClose} style={closeButtonStyle}>
           Close
         </button>
       </div>
 
-      <div style={{ padding: 16, overflowY: "auto", flex: 1 }}>
-        {error && <pre style={consoleBlockStyle(colors.status.error)}>{error}</pre>}
+      <div style={{ padding: "20px 24px 32px", overflowY: "auto", flex: 1 }}>
+        {error && (
+          <>
+            <p style={{ margin: "0 0 8px", fontSize: 13, fontWeight: 600, color: colors.status.error }}>
+              This step failed.
+            </p>
+            <pre style={codeFrameStyle}>{error}</pre>
+          </>
+        )}
 
         {!error &&
           block.kind === "condition" &&
           typeof output?.conditioned_image_png_base64 === "string" && (
-            <img
-              src={`data:image/png;base64,${output.conditioned_image_png_base64}`}
-              alt="conditioned"
-              style={{ maxWidth: "100%", borderRadius: 4, border: `1px solid ${colors.border}` }}
-            />
+            <figure style={{ margin: 0 }}>
+              <img
+                src={`data:image/png;base64,${output.conditioned_image_png_base64}`}
+                alt="The page after conditioning"
+                style={{ maxWidth: "100%", borderRadius: 6, border: `1px solid ${colors.border}` }}
+              />
+              <figcaption style={captionStyle}>
+                The page after deskewing, shadow flattening and binarization; this is what every
+                later step reads.
+              </figcaption>
+            </figure>
           )}
 
-        {!error && block.kind === "ocr" && (
-          <pre style={consoleBlockStyle()}>{String(output?.text ?? "(no output yet)")}</pre>
+        {!error && block.kind === "ocr" && output && (
+          <>
+            <SectionHeading>Recognized text</SectionHeading>
+            <pre style={codeFrameStyle}>{String(output.text || "No text was detected.")}</pre>
+          </>
         )}
 
-        {!error && block.kind === "extract" && (
-          <pre style={consoleBlockStyle()}>
-            {output ? JSON.stringify(output.fields ?? output, null, 2) : "(no output yet)"}
-          </pre>
+        {!error && block.kind === "extract" && output && (
+          <>
+            <SectionHeading>Extracted fields</SectionHeading>
+            <pre style={codeFrameStyle}>{JSON.stringify(output.fields ?? output, null, 2)}</pre>
+          </>
+        )}
+
+        {!error && block.kind === "translate" && output && (
+          <TranslateView output={output as unknown as TranslateOutput} />
+        )}
+
+        {!error && block.kind === "agree" && output && (
+          <AgreementTable output={output as unknown as AgreementOutput} blocks={blocks} />
         )}
 
         {!error && !output && (
-          <p style={{ fontSize: 13, color: colors.textMuted, margin: 0 }}>
-            Run the pipeline and click this node again once it finishes.
+          <p style={{ fontSize: 13.5, color: colors.textMuted, margin: 0, lineHeight: 1.5 }}>
+            {status === "running"
+              ? "This step is running. Its output will appear here when it finishes."
+              : status === "skipped"
+                ? "This step was skipped because an earlier step it depends on failed."
+                : "Run the pipeline to see this step's output."}
           </p>
         )}
       </div>
+    </aside>
+  );
+}
+
+function SectionHeading({ children }: { children: React.ReactNode }) {
+  return <h3 style={{ margin: "0 0 8px", fontSize: 13, fontWeight: 700 }}>{children}</h3>;
+}
+
+function TranslateView({ output }: { output: TranslateOutput }) {
+  const status = output.translation_error
+    ? `Translation failed (${output.translation_error}), so the original fields are passed on unchanged.`
+    : output.translated
+      ? "MedGemma translated instructions into English and transliterated names into Latin script. Drug names, doses and abbreviations are kept as written."
+      : "This extraction was already in Latin script, so it passes through without translation.";
+  return (
+    <div>
+      <p
+        style={{
+          margin: "0 0 16px",
+          fontSize: 13.5,
+          lineHeight: 1.55,
+          color: output.translation_error ? colors.status.error : colors.textMuted,
+        }}
+      >
+        {status}
+      </p>
+      {output.translated && (
+        <>
+          <SectionHeading>Original</SectionHeading>
+          <pre style={{ ...codeFrameStyle, marginBottom: 16 }}>
+            {JSON.stringify(output.original_fields, null, 2)}
+          </pre>
+          <SectionHeading>English</SectionHeading>
+        </>
+      )}
+      <pre style={codeFrameStyle}>{JSON.stringify(output.fields, null, 2)}</pre>
     </div>
   );
 }
 
-const closeButtonStyle: CSSProperties = {
-  fontFamily: fonts.sans,
-  fontSize: 12,
-  fontWeight: 600,
-  color: colors.canvas,
-  background: colors.text,
-  border: "none",
-  borderRadius: 4,
-  padding: "5px 12px",
-  cursor: "pointer",
+// ---------------------------------------------------------------------------
+// Agreement table, set like a results table in a paper: horizontal rules
+// only, grouped rows, a numbered caption and footnotes.
+
+interface FieldName {
+  section: string;
+  label: string;
+  /** Dose/frequency rows sit indented under their medication. */
+  indent: boolean;
+}
+
+const SCALAR_LABELS: Record<string, [string, string]> = {
+  "patient.name": ["Patient", "Name"],
+  "patient.age": ["Patient", "Age"],
+  "vitals.bp": ["Vitals", "Blood pressure"],
+  "vitals.pulse": ["Vitals", "Pulse"],
 };
 
-function consoleBlockStyle(accent?: string): CSSProperties {
-  return {
-    margin: 0,
-    fontFamily: fonts.mono,
-    fontSize: 12.5,
-    lineHeight: 1.6,
-    color: colors.text,
-    textAlign: "left",
-    whiteSpace: "pre-wrap",
-    wordBreak: "break-word",
-    background: colors.canvas,
-    border: `1px solid ${accent ? `${accent}66` : colors.border}`,
-    borderRadius: 4,
-    padding: "12px 14px",
-  };
+const LIST_SECTIONS: Record<string, string> = {
+  conditions: "Conditions",
+  medications: "Medications",
+  "vitals.other": "Vitals",
+  allergies: "Allergies",
+};
+
+function humanizeField(field: string): FieldName {
+  if (SCALAR_LABELS[field]) {
+    const [section, label] = SCALAR_LABELS[field];
+    return { section, label, indent: false };
+  }
+  const m = field.match(/^(.*?)\[(.*)\](?:\.(dose|frequency))?$/);
+  if (m) {
+    const [, list, item, attr] = m;
+    const section = LIST_SECTIONS[list] ?? list;
+    if (attr) return { section, label: attr === "dose" ? "Dose" : "Frequency", indent: true };
+    return { section, label: item, indent: false };
+  }
+  return { section: "Other", label: field, indent: false };
 }
+
+const VERDICT_TEXT: Record<AgreementRow["level"], string> = {
+  agree: "Agree",
+  majority: "Majority",
+  conflict: "Conflict",
+};
+
+function AgreementTable({ output, blocks }: { output: AgreementOutput; blocks: BlockMeta[] }) {
+  const excluded = Object.entries(output.excluded);
+  const anyTranslated = Object.values(output.translated ?? {}).some(Boolean);
+  const sourceName = (id: string) =>
+    SOURCE_NAMES[id] ?? blocks.find((b) => b.id === id)?.label ?? id;
+
+  // Group rows by section, keeping the backend's order.
+  const groups: { section: string; rows: { row: AgreementRow; name: FieldName }[] }[] = [];
+  for (const row of output.rows) {
+    const name = humanizeField(row.field);
+    const last = groups[groups.length - 1];
+    if (last && last.section === name.section) last.rows.push({ row, name });
+    else groups.push({ section: name.section, rows: [{ row, name }] });
+  }
+
+  return (
+    <div>
+      <p style={{ margin: "0 0 18px", fontSize: 13.5, lineHeight: 1.6, color: colors.textMuted, maxWidth: 680 }}>
+        Each column is one MedGemma extraction of the same page, differing only in what it read: text
+        from one of two OCR engines, or the photo itself. For every field, each extraction votes for a
+        value or for “not found”. Agreement suggests a reliable field; conflicts are where a clinician
+        would review.
+      </p>
+
+      {output.note && <p style={{ ...captionStyle, color: colors.status.error }}>{output.note}</p>}
+      {excluded.length > 0 && (
+        <p style={{ ...captionStyle, marginTop: 0, marginBottom: 12, color: colors.status.error }}>
+          Left out of the comparison:{" "}
+          {excluded.map(([id, why]) => `${sourceName(id)} (${why})`).join("; ")}.
+        </p>
+      )}
+
+      {output.rows.length > 0 && (
+        <figure style={{ margin: 0 }}>
+          <figcaption style={{ fontSize: 13.5, lineHeight: 1.5, marginBottom: 10 }}>
+            <strong>Table 1.</strong> Field-level agreement across {output.sources.length} extraction
+            paths.{" "}
+            <span style={{ color: colors.textMuted }}>
+              {output.summary.agree} agree, {output.summary.majority} majority,{" "}
+              {output.summary.conflict} conflict.
+            </span>
+          </figcaption>
+
+          <table style={tableStyle}>
+            <thead>
+              <tr style={{ borderTop: `1.5px solid ${colors.text}`, borderBottom: `1px solid ${colors.text}` }}>
+                <th style={thStyle}>Field</th>
+                {output.sources.map((src) => (
+                  <th key={src} style={thStyle}>
+                    {sourceName(src)}
+                    {output.translated?.[src] && <sup style={{ color: colors.accent }}>†</sup>}
+                  </th>
+                ))}
+                <th style={thStyle}>Verdict</th>
+                <th style={{ ...thStyle, textAlign: "right" }}>
+                  <i>H</i>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {groups.map((group, gi) => (
+                <Fragment key={`${group.section}-${gi}`}>
+                  <tr>
+                    <td
+                      colSpan={output.sources.length + 3}
+                      style={{
+                        padding: gi === 0 ? "10px 10px 4px" : "16px 10px 4px",
+                        fontSize: 12,
+                        fontWeight: 700,
+                        color: colors.textMuted,
+                      }}
+                    >
+                      {group.section}
+                    </td>
+                  </tr>
+                  {group.rows.map(({ row, name }) => (
+                    <AgreementTableRow key={row.field} row={row} name={name} sources={output.sources} />
+                  ))}
+                </Fragment>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr style={{ borderTop: `1.5px solid ${colors.text}` }}>
+                <td colSpan={output.sources.length + 3} />
+              </tr>
+            </tfoot>
+          </table>
+
+          <div style={{ ...captionStyle, marginTop: 4 }}>
+            <p style={{ margin: "0 0 4px" }}>
+              <i>H</i> is the normalized entropy of the votes: 0 when every extraction agrees, 1 when
+              they are evenly split. Dose and frequency are compared only among extractions that found
+              that medication; “n/a” marks the rest.
+            </p>
+            {anyTranslated && (
+              <p style={{ margin: "0 0 4px" }}>
+                <span style={{ color: colors.accent }}>†</span> Translated to English by MedGemma
+                before comparison.
+              </p>
+            )}
+            {output.before_translation && (
+              <p style={{ margin: 0 }}>
+                Without translation: {output.before_translation.agree} agree,{" "}
+                {output.before_translation.majority} majority, {output.before_translation.conflict}{" "}
+                conflict.
+              </p>
+            )}
+          </div>
+        </figure>
+      )}
+    </div>
+  );
+}
+
+function AgreementTableRow({
+  row,
+  name,
+  sources,
+}: {
+  row: AgreementRow;
+  name: FieldName;
+  sources: string[];
+}) {
+  const hue = agreementColors[row.level];
+  return (
+    <tr>
+      <td
+        style={{
+          ...tdStyle,
+          paddingLeft: name.indent ? 26 : 10,
+          color: name.indent ? colors.textMuted : colors.text,
+          fontWeight: name.indent ? 400 : 600,
+        }}
+      >
+        {name.label}
+      </td>
+      {sources.map((src) => {
+        if (!(src in row.values)) {
+          return (
+            <td key={src} style={{ ...tdStyle, color: colors.borderStrong }} title="Not compared">
+              n/a
+            </td>
+          );
+        }
+        const value = row.values[src];
+        const dissent = value !== null && !row.in_consensus[src] && row.level !== "agree";
+        return (
+          <td
+            key={src}
+            style={{
+              ...tdStyle,
+              color: value === null ? colors.borderStrong : dissent ? hue : colors.text,
+            }}
+            title={value === null ? "Not found by this extraction" : undefined}
+          >
+            {value ?? "—"}
+          </td>
+        );
+      })}
+      <td style={{ ...tdStyle, whiteSpace: "nowrap" }}>
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 6, color: hue, fontWeight: 600 }}>
+          <span aria-hidden style={{ width: 7, height: 7, borderRadius: "50%", background: hue }} />
+          {VERDICT_TEXT[row.level]}
+        </span>
+        <span style={{ color: colors.textMuted, marginLeft: 6 }}>
+          {row.support}/{row.n}
+        </span>
+      </td>
+      <td style={{ ...tdStyle, textAlign: "right", color: colors.textMuted }}>{row.entropy.toFixed(2)}</td>
+    </tr>
+  );
+}
+
+const tableStyle: CSSProperties = {
+  width: "100%",
+  borderCollapse: "collapse",
+  fontSize: 13,
+  fontVariantNumeric: "tabular-nums",
+};
+
+const thStyle: CSSProperties = {
+  textAlign: "left",
+  fontWeight: 700,
+  color: colors.text,
+  padding: "9px 10px",
+  verticalAlign: "bottom",
+};
+
+const tdStyle: CSSProperties = {
+  padding: "6px 10px",
+  verticalAlign: "top",
+  lineHeight: 1.45,
+  wordBreak: "break-word",
+};
+
+const captionStyle: CSSProperties = {
+  marginTop: 10,
+  fontSize: 12.5,
+  lineHeight: 1.55,
+  color: colors.textMuted,
+};
+
+const closeButtonStyle: CSSProperties = {
+  fontFamily: fonts.sans,
+  fontSize: 13,
+  fontWeight: 600,
+  color: colors.text,
+  background: colors.surface,
+  border: `1px solid ${colors.borderStrong}`,
+  borderRadius: 8,
+  padding: "6px 14px",
+  cursor: "pointer",
+  flexShrink: 0,
+};
+
+const codeFrameStyle: CSSProperties = {
+  margin: 0,
+  fontFamily: fonts.mono,
+  fontSize: 12.5,
+  lineHeight: 1.65,
+  color: colors.text,
+  textAlign: "left",
+  whiteSpace: "pre-wrap",
+  wordBreak: "break-word",
+  background: colors.canvas,
+  border: `1px solid ${colors.border}`,
+  borderRadius: 8,
+  padding: "14px 16px",
+};

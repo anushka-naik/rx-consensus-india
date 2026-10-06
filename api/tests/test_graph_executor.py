@@ -76,3 +76,104 @@ def test_execute_run_isolates_branch_error():
     assert events["extract_a"]["status"] == "skipped"
     assert events["ocr_b"]["status"] == "done"
     assert events["extract_b"]["status"] == "done"
+
+
+def _with_merge_block(blocks: dict[str, Block]) -> dict[str, Block]:
+    blocks["merge"] = Block(
+        id="merge", kind="agree", label="Merge",
+        depends_on=("extract_a", "extract_b"), any_deps=True,
+        run=lambda inputs: {"seen": sorted(inputs["by_dep"])},
+    )
+    return blocks
+
+
+def _events_by_block(run_id: str) -> dict[str, dict]:
+    return {e["block_id"]: e for e in get_run(run_id).events if "block_id" in e}
+
+
+def test_any_deps_block_reachable_with_one_dependency_and_gets_inputs_by_dep():
+    blocks = _with_merge_block(_fake_blocks())
+    enabled = {"condition", "ocr_a", "extract_a", "merge"}
+    assert reachable_blocks(blocks, enabled) == enabled
+
+    state = create_run()
+    asyncio.run(execute_run(state.run_id, blocks, enabled, "fake.png"))
+    merge = _events_by_block(state.run_id)["merge"]
+    assert merge["status"] == "done"
+    assert merge["output"] == {"seen": ["extract_a"]}
+
+
+def test_any_deps_block_waits_for_all_reachable_deps_and_tolerates_one_failure():
+    blocks = _with_merge_block(_fake_blocks())
+
+    def _boom(inputs: dict) -> dict:
+        raise RuntimeError("boom")
+
+    blocks["extract_b"] = Block(
+        id="extract_b", kind="extract", label="Extract B",
+        depends_on=("ocr_b",), run=_boom,
+    )
+    state = create_run()
+    asyncio.run(execute_run(state.run_id, blocks, set(blocks), "fake.png"))
+    merge = _events_by_block(state.run_id)["merge"]
+    assert merge["status"] == "done"
+    assert merge["output"] == {"seen": ["extract_a"]}
+
+
+def test_any_deps_block_skipped_when_every_dep_failed():
+    blocks = _with_merge_block(_fake_blocks())
+
+    def _boom(inputs: dict) -> dict:
+        raise RuntimeError("boom")
+
+    blocks["condition"] = Block(
+        id="condition", kind="condition", label="Condition", depends_on=(), run=_boom,
+    )
+    state = create_run()
+    asyncio.run(execute_run(state.run_id, blocks, set(blocks), "fake.png"))
+    assert _events_by_block(state.run_id)["merge"]["status"] == "skipped"
+
+
+def test_cache_hit_replays_result_without_running_block(tmp_path):
+    from api.cache import BlockCache
+
+    calls = []
+    blocks = _fake_blocks()
+    blocks["ocr_a"] = Block(
+        id="ocr_a", kind="ocr", label="OCR A", depends_on=("condition",),
+        slot="ocr", run=lambda inputs: calls.append(1) or {"text": "hello"},
+    )
+    enabled = {"condition", "ocr_a", "extract_a"}
+    cache = BlockCache(tmp_path, key="img1", read=True, replay_delay=0)
+
+    first = create_run()
+    asyncio.run(execute_run(first.run_id, blocks, enabled, "fake.png", cache=cache))
+    second = create_run()
+    asyncio.run(execute_run(second.run_id, blocks, enabled, "fake.png", cache=cache))
+
+    assert len(calls) == 1
+    replayed = _events_by_block(second.run_id)
+    assert replayed["ocr_a"]["cached"] is True
+    assert replayed["extract_a"]["output"] == {"fields": "hello"}
+
+
+def test_cache_read_disabled_reruns_and_refreshes(tmp_path):
+    from api.cache import BlockCache
+
+    blocks = _fake_blocks()
+    enabled = {"condition", "ocr_a"}
+    asyncio.run(execute_run(create_run().run_id, blocks, enabled, "fake.png",
+                            cache=BlockCache(tmp_path, key="img1", read=True, replay_delay=0)))
+    blocks["ocr_a"] = Block(
+        id="ocr_a", kind="ocr", label="OCR A", depends_on=("condition",),
+        slot="ocr", run=lambda inputs: {"text": "fresh"},
+    )
+    live = create_run()
+    asyncio.run(execute_run(live.run_id, blocks, enabled, "fake.png",
+                            cache=BlockCache(tmp_path, key="img1", read=False, replay_delay=0)))
+    assert _events_by_block(live.run_id)["ocr_a"]["cached"] is False
+
+    replay = create_run()
+    asyncio.run(execute_run(replay.run_id, blocks, enabled, "fake.png",
+                            cache=BlockCache(tmp_path, key="img1", read=True, replay_delay=0)))
+    assert _events_by_block(replay.run_id)["ocr_a"]["output"] == {"text": "fresh"}

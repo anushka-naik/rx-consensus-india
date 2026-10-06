@@ -41,3 +41,36 @@ def test_extract_medgemma_image_runs_or_fails_cleanly_without_ollama():
         assert "fields" in result
     except requests.exceptions.RequestException:
         pytest.skip("Ollama not reachable locally -- block correctly propagated the error")
+
+
+def test_agreement_uses_translated_fields_and_reports_before_summary():
+    from api.blocks import BLOCKS
+
+    english = {"patient": {"name": "Ramesh Kumar", "age": "45"}}
+    hindi = {"patient": {"name": "रमेश कुमार", "age": "45"}}
+    result = BLOCKS["agreement"].run(
+        {
+            "by_dep": {
+                "translate_text_doctr": {
+                    "fields": english, "original_fields": english, "translated": False
+                },
+                "translate_image": {
+                    "fields": english, "original_fields": hindi, "translated": True
+                },
+            }
+        }
+    )
+    assert result["sources"] == ["extract_medgemma_text_doctr", "extract_medgemma_image"]
+    assert result["summary"]["agree"] == 2
+    assert result["before_translation"]["agree"] == 1  # age only; names in different scripts
+    assert result["translated"] == {
+        "extract_medgemma_text_doctr": False, "extract_medgemma_image": True
+    }
+
+
+def test_translate_passes_through_unusable_extraction():
+    from api.blocks import BLOCKS
+
+    out = BLOCKS["translate_image"].run({"fields": {"error": "bad json"}})
+    assert out == {"fields": {"error": "bad json"}, "original_fields": {"error": "bad json"},
+                   "translated": False}

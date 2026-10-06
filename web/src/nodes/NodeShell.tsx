@@ -1,67 +1,116 @@
-import { colors, fonts, type StatusKey } from "../theme";
+import { colors, fonts, shadow, type StatusKey } from "../theme";
 
 export interface NodeShellData {
   label: string;
+  caption?: string | null;
   status: string;
   enabled: boolean;
   onToggle: () => void;
   onClick: () => void;
+  cached?: boolean;
+  footer?: React.ReactNode;
   [key: string]: unknown;
 }
 
-function statusVisuals(status: string, enabled: boolean) {
-  const hue = colors.status[status as StatusKey] ?? colors.status.idle;
-  const active = enabled && status !== "idle" && status !== "skipped";
-  return {
-    border: active ? hue : colors.border,
-    background: active ? `${hue}1A` : colors.surface,
-    dot: !enabled || status === "skipped" ? colors.textMuted : hue,
-  };
+const STATUS_TEXT: Record<string, string> = {
+  idle: "Waiting",
+  running: "Running",
+  done: "Complete",
+  error: "Failed",
+  skipped: "Skipped",
+  inactive: "Input step is off",
+};
+
+function statusLine(data: NodeShellData): string {
+  if (!data.enabled) return "Off";
+  const text = STATUS_TEXT[data.status] ?? data.status;
+  return data.status === "done" && data.cached ? `${text}, from cache` : text;
+}
+
+function borderColor(data: NodeShellData): string {
+  if (!data.enabled) return colors.borderStrong;
+  if (data.status === "running") return colors.accent;
+  if (data.status === "error") return colors.status.error;
+  return colors.border;
 }
 
 export function NodeShell({ data, children }: { data: NodeShellData; children?: React.ReactNode }) {
-  const v = statusVisuals(data.status, data.enabled);
+  const hue = colors.status[data.status as StatusKey] ?? colors.status.idle;
+  const running = data.enabled && data.status === "running";
   return (
     <div
       style={{
         position: "relative",
-        padding: "12px 14px",
-        borderRadius: 6,
-        border: `1px ${data.enabled ? "solid" : "dashed"} ${v.border}`,
-        background: v.background,
-        minWidth: 210,
+        width: 248,
+        padding: "12px 14px 12px 16px",
+        borderRadius: 10,
+        border: `1px ${data.enabled ? "solid" : "dashed"} ${borderColor(data)}`,
+        boxShadow: running ? `0 0 0 3px ${colors.accentSoft}` : shadow.card,
+        background: colors.surface,
+        opacity: data.enabled ? 1 : 0.6,
         fontFamily: fonts.sans,
         textAlign: "left",
+        transition: "box-shadow 160ms ease, border-color 160ms ease",
       }}
     >
       {children}
       <div style={{ display: "flex", alignItems: "flex-start", gap: 10 }}>
-        <div onClick={data.onClick} style={{ cursor: "pointer", flex: 1, minWidth: 0 }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <span
-              style={{ width: 7, height: 7, borderRadius: "50%", background: v.dot, flexShrink: 0 }}
-            />
-            <span
-              style={{
-                fontSize: 13,
-                fontWeight: 600,
-                color: data.enabled ? colors.text : colors.textMuted,
-              }}
-            >
-              {data.label}
-            </span>
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={data.onClick}
+          onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && data.onClick()}
+          style={{ cursor: "pointer", flex: 1, minWidth: 0, outlineOffset: 4 }}
+          aria-label={`Show output of ${data.label}`}
+        >
+          <div style={{ fontSize: 13.5, fontWeight: 700, color: colors.text, lineHeight: 1.3 }}>
+            {data.label}
           </div>
-          <div style={{ fontSize: 11, color: colors.textMuted, marginTop: 4, marginLeft: 15 }}>
-            {data.enabled ? data.status : "disabled"}
+          {data.caption && (
+            <div style={{ fontSize: 12, color: colors.textMuted, marginTop: 2, lineHeight: 1.35 }}>
+              {data.caption}
+            </div>
+          )}
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 6,
+              marginTop: 8,
+              fontSize: 11.5,
+              fontWeight: 600,
+              color: data.enabled && data.status !== "idle" ? hue : colors.textMuted,
+            }}
+          >
+            <span
+              aria-hidden
+              style={{
+                width: 6,
+                height: 6,
+                borderRadius: "50%",
+                background: data.enabled ? hue : colors.borderStrong,
+                flexShrink: 0,
+              }}
+            />
+            {statusLine(data)}
           </div>
         </div>
-        <ToggleSwitch enabled={data.enabled} onToggle={data.onToggle} />
+        <ToggleSwitch enabled={data.enabled} label={data.label} onToggle={data.onToggle} />
       </div>
+      {data.footer}
     </div>
   );
 }
 
-function ToggleSwitch({ enabled, onToggle }: { enabled: boolean; onToggle: () => void }) {
+function ToggleSwitch({
+  enabled,
+  label,
+  onToggle,
+}: {
+  enabled: boolean;
+  label: string;
+  onToggle: () => void;
+}) {
   return (
     <button
       onClick={(e) => {
@@ -69,22 +118,32 @@ function ToggleSwitch({ enabled, onToggle }: { enabled: boolean; onToggle: () =>
         onToggle();
       }}
       aria-pressed={enabled}
-      aria-label={enabled ? "Disable this block" : "Enable this block"}
+      aria-label={enabled ? `Turn off ${label}` : `Turn on ${label}`}
+      title={enabled ? "Included in the run" : "Excluded from the run"}
       style={{
         width: 30,
         height: 17,
         borderRadius: 999,
         border: "none",
         padding: 2,
-        marginTop: 2,
-        background: enabled ? colors.accent : colors.surfaceRaised,
+        marginTop: 1,
+        background: enabled ? colors.accent : colors.borderStrong,
         cursor: "pointer",
         display: "flex",
         justifyContent: enabled ? "flex-end" : "flex-start",
         flexShrink: 0,
       }}
     >
-      <span style={{ width: 13, height: 13, borderRadius: "50%", background: colors.text, display: "block" }} />
+      <span
+        style={{
+          width: 13,
+          height: 13,
+          borderRadius: "50%",
+          background: colors.surface,
+          display: "block",
+          boxShadow: "0 1px 2px rgba(15, 23, 42, 0.2)",
+        }}
+      />
     </button>
   );
 }

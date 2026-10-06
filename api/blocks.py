@@ -18,21 +18,25 @@ from typing import Callable
 
 import cv2
 
+from pipeline.agreement import compare_extractions
 from pipeline.conditioning import condition_image
 from pipeline.extraction_medgemma import extract_fields, extract_fields_from_image
 from pipeline.ocr_baseline import run_ocr
 from pipeline.ocr_indic_easyocr import run_indic_ocr
+from pipeline.translation_medgemma import translate_fields
 
 
 @dataclass
 class Block:
     id: str
-    kind: str  # "condition" | "ocr" | "extract"
+    kind: str  # "condition" | "ocr" | "extract" | "translate" | "agree"
     label: str
     depends_on: tuple[str, ...]
     run: Callable[[dict], dict]
     slot: str | None = None
     to_public: Callable[[dict], dict] | None = None
+    any_deps: bool = False  # see api/graph.py
+    cacheable: bool = True  # see api/cache.py; False for cheap, still-changing logic
 
 
 def _run_condition(inputs: dict) -> dict:
@@ -63,6 +67,36 @@ def _run_extract_text(inputs: dict) -> dict:
 
 def _run_extract_image(inputs: dict) -> dict:
     return {"fields": extract_fields_from_image(inputs["conditioned"])}
+
+
+# Each extractor gets its own translation block; agreement compares the
+# translated fields but reports them under the extractor's id.
+EXTRACTORS = (
+    "extract_medgemma_text_doctr",
+    "extract_medgemma_text_easyocr",
+    "extract_medgemma_image",
+)
+TRANSLATOR_FOR = {extract_id: f"translate_{extract_id.removeprefix('extract_medgemma_')}" for extract_id in EXTRACTORS}
+EXTRACTOR_FOR = {v: k for k, v in TRANSLATOR_FOR.items()}
+
+
+def _run_translate(inputs: dict) -> dict:
+    fields = inputs.get("fields")
+    if not isinstance(fields, dict) or "error" in fields:
+        # Nothing usable to translate; pass it on so agreement reports why.
+        return {"fields": fields, "original_fields": fields, "translated": False}
+    return {**translate_fields(fields), "original_fields": fields}
+
+
+def _run_agreement(inputs: dict) -> dict:
+    by_extractor = {EXTRACTOR_FOR[dep]: out for dep, out in inputs["by_dep"].items()}
+    result = compare_extractions({src: out.get("fields") for src, out in by_extractor.items()})
+    before = compare_extractions(
+        {src: out.get("original_fields") for src, out in by_extractor.items()}
+    )
+    result["before_translation"] = before["summary"]
+    result["translated"] = {src: bool(out.get("translated")) for src, out in by_extractor.items()}
+    return result
 
 
 BLOCKS: dict[str, Block] = {
@@ -112,6 +146,25 @@ BLOCKS: dict[str, Block] = {
             label="MedGemma direct from image",
             depends_on=("condition",),
             run=_run_extract_image,
+        ),
+        *[
+            Block(
+                id=TRANSLATOR_FOR[extract_id],
+                kind="translate",
+                label=f"Translate → English ({source})",
+                depends_on=(extract_id,),
+                run=_run_translate,
+            )
+            for extract_id, source in zip(EXTRACTORS, ("docTR", "EasyOCR", "image"))
+        ],
+        Block(
+            id="agreement",
+            kind="agree",
+            label="Field agreement",
+            depends_on=tuple(TRANSLATOR_FOR.values()),
+            any_deps=True,
+            cacheable=False,
+            run=_run_agreement,
         ),
     ]
 }

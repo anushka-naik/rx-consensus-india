@@ -1,0 +1,99 @@
+"""Translation layer -- normalizes MedGemma-extracted fields to English
+(Latin script) via the same local MedGemma model, so extractions that
+came out in Hindi/Devanagari can be compared against English ones in
+the agreement step.
+
+Proper names are transliterated rather than translated; drug names,
+numbers, units and sig abbreviations are left alone. Extractions with
+no non-Latin text skip the model call entirely.
+
+On a failed or malformed translation, the original fields are returned
+unchanged alongside a `translation_error`, so one bad translation
+downgrades that source to "untranslated" instead of dropping it from
+the comparison.
+
+Requires the same Ollama setup as extraction_medgemma.py.
+"""
+
+from __future__ import annotations
+
+import json
+import unicodedata
+
+import requests
+
+from pipeline.extraction_medgemma import MODEL, OLLAMA_URL
+
+SCHEMA_KEYS = {"patient", "conditions", "medications", "vitals", "allergies"}
+
+TRANSLATE_PROMPT = """You are given JSON fields extracted from a \
+handwritten Indian clinical prescription. Some string values may be in \
+Hindi or another Indian language/script. Return the same JSON object with \
+exactly the same structure, keys and list items, where every string value \
+is in English, written in Latin script:
+
+- Translate instructions and descriptions into English, e.g. \
+"1 गोली दिन में 3 बार" -> "1 tablet 3 times a day", "5 दिन" -> "5 days".
+- Transliterate personal names into Latin letters instead of translating \
+them, e.g. "रमेश कुमार" -> "Ramesh Kumar".
+- Keep drug names, numbers, units and abbreviations (OD, BD, TDS, HS, PRN, \
+mg, ml) exactly as they are.
+- Leave values that are already in English unchanged.
+- If a value is unreadable or meaningless, leave it unchanged -- do not guess.
+- Do not add, remove, merge, reorder or correct any field or list item.
+
+Respond with only the JSON object, no other prose."""
+
+
+def _strings(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for v in value.values():
+            yield from _strings(v)
+    elif isinstance(value, list):
+        for v in value:
+            yield from _strings(v)
+
+
+def _is_non_latin_letter(ch: str) -> bool:
+    if unicodedata.category(ch)[0] not in "LM":
+        return False
+    return "LATIN" not in unicodedata.name(ch, "")
+
+
+def needs_translation(fields: dict) -> bool:
+    return any(_is_non_latin_letter(ch) for s in _strings(fields) for ch in s)
+
+
+def translate_fields(fields: dict, timeout: float = 180.0) -> dict:
+    """Returns {"fields": <English fields>, "translated": bool}, plus
+    "translation_error" (with the original fields) if translation failed."""
+    if not needs_translation(fields):
+        return {"fields": fields, "translated": False}
+
+    response = requests.post(
+        OLLAMA_URL,
+        json={
+            "model": MODEL,
+            "messages": [
+                {"role": "system", "content": TRANSLATE_PROMPT},
+                {"role": "user", "content": json.dumps(fields, ensure_ascii=False)},
+            ],
+            "format": "json",
+            "stream": False,
+        },
+        timeout=timeout,
+    )
+    response.raise_for_status()
+    raw = response.json()["message"]["content"]
+    try:
+        translated = json.loads(raw)
+    except json.JSONDecodeError:
+        return {"fields": fields, "translated": False,
+                "translation_error": "model did not return valid JSON", "raw": raw}
+    if not isinstance(translated, dict) or not SCHEMA_KEYS <= set(translated):
+        return {"fields": fields, "translated": False,
+                "translation_error": "model output did not match the extraction schema",
+                "raw": raw}
+    return {"fields": translated, "translated": True}

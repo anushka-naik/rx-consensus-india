@@ -27,7 +27,11 @@ SAMPLE_IMAGE = Path(__file__).resolve().parents[2] / "samples" / "placeholder_sm
 
 
 @pytest.fixture
-def client():
+def client(tmp_path, monkeypatch):
+    from api import cache, main
+
+    monkeypatch.setattr(cache, "DEFAULT_CACHE_DIR", tmp_path / "cache")
+    monkeypatch.setattr(main, "SAMPLES_DIR", tmp_path / "samples")
     with TestClient(app) as c:
         yield c
 
@@ -56,8 +60,13 @@ def test_full_run_reaches_complete_in_topological_order(client: TestClient):
                         "extract_medgemma_text_doctr",
                         "extract_medgemma_text_easyocr",
                         "extract_medgemma_image",
+                        "translate_text_doctr",
+                        "translate_text_easyocr",
+                        "translate_image",
+                        "agreement",
                     ]
-                )
+                ),
+                "use_cache": "false",
             },
         )
     assert response.status_code == 202
@@ -72,6 +81,7 @@ def test_full_run_reaches_complete_in_topological_order(client: TestClient):
     assert by_block["ocr_easyocr_hindi"] == "done"
     assert by_block["extract_medgemma_text_doctr"] in {"done", "error"}
     assert by_block["extract_medgemma_image"] in {"done", "error"}
+    assert by_block["agreement"] in {"done", "skipped"}
 
     done_order = [e["block_id"] for e in events if e.get("status") == "done"]
     assert done_order.index("condition") < done_order.index("ocr_doctr")
@@ -83,4 +93,42 @@ def test_rejects_non_image_upload(client: TestClient):
         files={"image": ("notes.txt", b"hello", "text/plain")},
         data={"enabled_blocks": json.dumps(["condition"])},
     )
+    assert response.status_code == 400
+
+
+def _write_sample(client_tmp: Path) -> None:
+    samples = client_tmp / "samples"
+    samples.mkdir()
+    (samples / "page1.png").write_bytes(SAMPLE_IMAGE.read_bytes())
+    (samples / "notes.txt").write_text("not an image")
+
+
+def test_samples_listing_and_cached_replay(client: TestClient, tmp_path):
+    _write_sample(tmp_path)
+    listed = client.get("/api/samples").json()
+    assert [s["name"] for s in listed] == ["page1.png"]
+    assert listed[0]["cached_blocks"] == 0
+
+    def run_sample() -> list[dict]:
+        response = client.post(
+            "/api/pipeline/run",
+            data={"enabled_blocks": json.dumps(["condition", "ocr_doctr"]), "sample": "page1.png"},
+        )
+        assert response.status_code == 202
+        return _read_all_events(client, response.json()["run_id"])
+
+    first = {e["block_id"]: e for e in run_sample() if "block_id" in e}
+    second = {e["block_id"]: e for e in run_sample() if "block_id" in e}
+    assert first["ocr_doctr"]["cached"] is False
+    assert second["ocr_doctr"]["cached"] is True
+    assert second["ocr_doctr"]["output"] == first["ocr_doctr"]["output"]
+    assert client.get("/api/samples").json()[0]["cached_blocks"] == 2
+
+
+def test_run_rejects_unknown_sample_and_ambiguous_input(client: TestClient):
+    response = client.post(
+        "/api/pipeline/run", data={"enabled_blocks": "[]", "sample": "../app.py"}
+    )
+    assert response.status_code == 404
+    response = client.post("/api/pipeline/run", data={"enabled_blocks": "[]"})
     assert response.status_code == 400

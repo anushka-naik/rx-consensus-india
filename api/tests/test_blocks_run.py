@@ -54,7 +54,7 @@ def test_agreement_uses_translated_fields_and_reports_before_summary():
                 "translate_text_doctr": {
                     "fields": english, "original_fields": english, "translated": False
                 },
-                "translate_image": {
+                "translate_medgemma_image": {
                     "fields": english, "original_fields": hindi, "translated": True
                 },
             }
@@ -71,6 +71,6 @@ def test_agreement_uses_translated_fields_and_reports_before_summary():
 def test_translate_passes_through_unusable_extraction():
     from api.blocks import BLOCKS
 
-    out = BLOCKS["translate_image"].run({"fields": {"error": "bad json"}})
+    out = BLOCKS["translate_medgemma_image"].run({"fields": {"error": "bad json"}})
     assert out == {"fields": {"error": "bad json"}, "original_fields": {"error": "bad json"},
                    "translated": False}

@@ -183,19 +183,33 @@ def _scalar_rows(sources: dict[str, dict], group: str, keys: list[str]) -> list[
     return rows
 
 
-def _list_rows(field: str, per_source: dict[str, list[str]]) -> list[dict]:
+def _condition_key(name: str) -> str:
+    """Core diagnosis name: drops an English gloss in parentheses and a
+    leading "Type N" qualifier, so "Hypertension (High Blood Pressure)" ~
+    "Hypertension" and "Type 2 Diabetes" ~ "Diabetes"."""
+    core = re.sub(r"\(.*?\)", " ", name)
+    core = re.sub(r"^\s*type\s*\d+\s+", "", core, flags=re.IGNORECASE)
+    return core.strip(" .,-:") or name
+
+
+def _list_rows(field: str, per_source: dict[str, list[str]], key=None) -> list[dict]:
+    key = key or (lambda item: item)
     clusters = _Clusters()
     for items in per_source.values():
         for item in items:
-            clusters.add(item)
+            clusters.add(key(item))
     rows = []
     for i in range(len(clusters)):
         label = clusters.representative(i)
-        values = {
-            src: next((item for item in items if clusters.find(item) == i), None)
+        matched = {
+            src: next((item for item in items if clusters.find(key(item)) == i), None)
             for src, items in per_source.items()
         }
-        rows.append(_vote_row(f"{field}[{label}]", values))
+        rows.append(_vote_row(
+            f"{field}[{label}]",
+            matched,
+            keys={src: key(item) for src, item in matched.items() if item is not None},
+        ))
     return rows
 
 
@@ -256,7 +270,8 @@ def compare_extractions(extractions: dict[str, dict | None]) -> dict:
 
     rows = [
         *_scalar_rows(sources, "patient", ["name", "age"]),
-        *_list_rows("conditions", {s: _as_str_list(f.get("conditions")) for s, f in sources.items()}),
+        *_list_rows("conditions", {s: _as_str_list(f.get("conditions")) for s, f in sources.items()},
+                    key=_condition_key),
         *_medication_rows(sources),
         *_scalar_rows(sources, "vitals", ["bp", "pulse"]),
         *_list_rows(

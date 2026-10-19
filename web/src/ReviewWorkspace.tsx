@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import type { GraphState } from './PipelineGraph';
-import { SOURCE_NAMES } from './blockCopy';
+import { sourceLabel } from './blockCopy';
+import type { BlockMeta } from './api';
 import { accepts, agreementFrom, candidate, cropImage, downloadJSON, evidenceBoxes, matchesEvidence, score, type Experiment, type Region, type Review } from './experiments';
 
 interface Props {
-  state: GraphState; experiment: Experiment | undefined; threshold: number; onThreshold: (n: number) => void;
+  state: GraphState; blocks: BlockMeta[]; experiment: Experiment | undefined; threshold: number; onThreshold: (n: number) => void;
   onReview: (field: string, review: Review) => void; onRetry: (blob: Blob, field: string, region: Region) => void;
   retryState: GraphState | null; retryRunning: boolean; retryField: string | null;
 }
-export function ReviewWorkspace({ state, experiment, threshold, onThreshold, onReview, onRetry, retryState, retryRunning, retryField }: Props) {
+export function ReviewWorkspace({ state, blocks, experiment, threshold, onThreshold, onReview, onRetry, retryState, retryRunning, retryField }: Props) {
   const agreement = agreementFrom(state);
   const [selected, setSelected] = useState<string | null>(null);
   const [source, setSource] = useState('ocr_doctr');
@@ -50,7 +51,7 @@ export function ReviewWorkspace({ state, experiment, threshold, onThreshold, onR
     </section>
     <section className="lab-card evidence-card">
       <div className="section-top"><div><span className="eyebrow">Field evidence</span><h3>{row?.field}</h3></div><span className={`pill ${row && accepts(row, threshold) ? 'good' : 'warn'}`}>{row && accepts(row, threshold) ? 'Policy accepts' : 'Needs review'}</span></div>
-      <div className="source-votes">{row && Object.entries(row.values).map(([src, v]) => <div key={src}><span>{SOURCE_NAMES[src] ?? src}</span><strong>{v ?? 'Not found'}</strong></div>)}</div>
+      <div className="source-votes">{row && Object.entries(row.values).map(([src, v]) => <div key={src}><span>{sourceLabel(src, blocks)}</span><strong>{v ?? 'Not found'}</strong></div>)}</div>
       <div className="evidence-toolbar"><label>OCR overlay <select value={source} onChange={e => { setSource(e.target.value); setRegion(null); }}><option value="ocr_doctr">docTR · Latin</option><option value="ocr_easyocr_hindi">EasyOCR · Devanagari</option></select></label><span className="small muted">{boxes.length} candidate text matches</span></div>
       <p className="small muted">Highlights match extracted text to OCR boxes; they are candidate evidence, not verified attribution. Direct-image extraction has no box attribution. If a saved EasyOCR result has no boxes, rerun with saved results off. Drag on the page to select a retry crop.</p>
       {image ? <CropSelector key={experiment?.id} image={image} boxes={boxes} region={region} onRegion={setRegion} /> : <p className="muted">Conditioned image unavailable.</p>}

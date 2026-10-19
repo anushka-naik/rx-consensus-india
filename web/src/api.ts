@@ -4,6 +4,7 @@ export interface BlockMeta {
   label: string;
   depends_on: string[];
   slot: string | null;
+  short_label: string | null;
 }
 
 export type BlockStatus = "idle" | "running" | "done" | "error" | "skipped";

@@ -1,7 +1,7 @@
 import { Fragment, type CSSProperties } from "react";
 import type { AgreementOutput, AgreementRow, BlockMeta, TranslateOutput, InferenceAttempt } from "./api";
 import { FailureNotice, InferenceNotice } from "./InferenceNotice";
-import { blockCopy, SOURCE_NAMES } from "./blockCopy";
+import { blockCopy, sourceLabel } from "./blockCopy";
 import type { GraphState } from "./PipelineGraph";
 import { agreementColors, colors, fonts, shadow } from "./theme";
 
@@ -126,7 +126,7 @@ function TranslateView({ output }: { output: TranslateOutput }) {
   const status = output.translation_error
     ? `Translation failed (${output.translation_error}), so the original fields are passed on unchanged.`
     : output.translated
-      ? "MedGemma translated instructions into English and transliterated names into Latin script. Drug names, doses and abbreviations are kept as written."
+      ? "Non-Latin text was translated into English, and names were transliterated into Latin script. Drug names, doses and abbreviations are kept as written."
       : "This extraction was already in Latin script, so it passes through without translation.";
   return (
     <div>
@@ -204,7 +204,7 @@ function AgreementTable({ output, blocks }: { output: AgreementOutput; blocks: B
   const excluded = Object.entries(output.excluded);
   const anyTranslated = Object.values(output.translated ?? {}).some(Boolean);
   const sourceName = (id: string) =>
-    SOURCE_NAMES[id] ?? blocks.find((b) => b.id === id)?.label ?? id;
+    sourceLabel(id, blocks);
 
   // Group rows by section, keeping the backend's order.
   const groups: { section: string; rows: { row: AgreementRow; name: FieldName }[] }[] = [];
@@ -218,7 +218,7 @@ function AgreementTable({ output, blocks }: { output: AgreementOutput; blocks: B
   return (
     <div>
       <p style={{ margin: "0 0 18px", fontSize: 13.5, lineHeight: 1.6, color: colors.textMuted, maxWidth: 680 }}>
-        Each column is one MedGemma extraction of the same page, differing only in what it read: text
+        Each column is one model extraction of the same page, differing only in what it read: text
         from one of two OCR engines, or the photo itself. For every field, each extraction votes for a
         value or for “not found”. Agreement suggests a reliable field; conflicts are where a clinician
         would review.
@@ -296,7 +296,7 @@ function AgreementTable({ output, blocks }: { output: AgreementOutput; blocks: B
             </p>
             {anyTranslated && (
               <p style={{ margin: "0 0 4px" }}>
-                <span style={{ color: colors.accent }}>†</span> Translated to English by MedGemma
+                <span style={{ color: colors.accent }}>†</span> Translated to English
                 before comparison.
               </p>
             )}

@@ -22,6 +22,7 @@ pulled (`ollama pull medgemma`).
 
 import base64
 import json
+import re
 
 import cv2
 import numpy as np
@@ -63,15 +64,35 @@ If a field has no information in the image, use null or an empty list as \
 appropriate. Do not include any explanation, only the JSON object."""
 
 
-def _parse_json_response(response: dict, schema: dict | None = None) -> dict:
-    raw = response["message"]["content"]
+ORIGINAL_SCRIPT_RULE = (
+    "Copy every value exactly as it is written in the image, in its original script. "
+    "If a word is written in Devanagari, output it in Devanagari. Do not translate or transliterate anything."
+)
+
+PLAIN_TRANSCRIPTION_PROMPT = (
+    "Transcribe the supplied document faithfully as plain text. "
+    "Keep the original script, language, numbers and line order. Transcribe each visible line once. "
+    "Mark illegible content as [unreadable]; do not guess or add inferred context. "
+    "Return only the transcription, without JSON or commentary."
+)
+
+
+_CODE_FENCE = re.compile(r"^\s*```(?:json)?\s*(.*?)\s*```\s*$", re.DOTALL)
+
+
+def parse_json_text(raw: str, schema: dict | None = None) -> dict:
+    fenced = _CODE_FENCE.match(raw)
     try:
-        fields = json.loads(raw)
+        fields = json.loads(fenced.group(1) if fenced else raw)
         if schema is not None and (error := validation_error(fields, schema)):
             return {"error": f"model output did not match the template: {error}", "raw": raw}
         return fields
     except json.JSONDecodeError:
         return {"error": "model did not return valid JSON", "raw": raw}
+
+
+def _parse_json_response(response: dict, schema: dict | None = None) -> dict:
+    return parse_json_text(response["message"]["content"], schema)
 
 
 def _output_prompt(template: dict | None, from_image: bool) -> str:
@@ -138,6 +159,11 @@ def extract_fields_from_image(image: np.ndarray, timeout: float = DEFAULT_TIMEOU
     return _parse_json_response(response, template_schema(template) if template is not None else None)
 
 
+def photo_output_prompt(template: dict | None) -> str:
+    """Prompt for readers that keep the page's own script (no translation of the text)."""
+    return f"{_output_prompt(template, True)}\n\n{ORIGINAL_SCRIPT_RULE}"
+
+
 def read_plain_text(*, text: str | None = None, image: np.ndarray | None = None,
                     timeout: float = DEFAULT_TIMEOUT) -> dict:
     """Read the source as plain text, without a JSON output constraint."""
@@ -149,12 +175,7 @@ def read_plain_text(*, text: str | None = None, image: np.ndarray | None = None,
         user["images"] = [base64.b64encode(buf.tobytes()).decode("ascii")]
     response = chat(
         {"model": MODEL, "stream": False, "messages": [
-            {"role": "system", "content": (
-                "Transcribe the supplied document faithfully as plain text. "
-                "Keep the original script, language, numbers and line order. Transcribe each visible line once. "
-                "Mark illegible content as [unreadable]; do not guess or add inferred context. "
-                "Return only the transcription, without JSON or commentary."
-            )}, user,
+            {"role": "system", "content": PLAIN_TRANSCRIPTION_PROMPT}, user,
         ]},
         timeout=timeout,
     )

@@ -48,6 +48,7 @@ def list_blocks() -> list[dict]:
             "label": b.label,
             "depends_on": list(b.depends_on),
             "slot": b.slot,
+            "short_label": b.short_label,
         }
         for b in BLOCKS.values()
     ]

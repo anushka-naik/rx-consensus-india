@@ -6,7 +6,9 @@ images that were already run once -- either pre-warmed sample pages
 Raw results (including numpy arrays) are pickled, since downstream
 blocks need them, not just the JSON-safe public form.
 
-There is no automatic invalidation: if pipeline code or prompts change,
+Output variants (mode and template) have separate extraction/translation
+namespaces while conditioning and OCR are shared. There is no automatic
+code/prompt invalidation: if pipeline code or prompts change,
 re-run with the cache's read disabled (the UI's "Use cached results"
 toggle, or the prewarm script's --refresh) to overwrite stale entries.
 Only local, self-written files are ever unpickled.
@@ -36,9 +38,13 @@ class BlockCache:
     key: str
     read: bool = True
     replay_delay: float = DEFAULT_REPLAY_DELAY
+    variant: str = ""
 
     def _path(self, block_id: str) -> Path:
-        return Path(self.root) / self.key / f"{block_id}.pkl"
+        directory = Path(self.root) / self.key
+        if self.variant and block_id not in {"condition", "ocr_doctr", "ocr_easyocr_hindi"}:
+            directory /= f"output-{self.variant}"
+        return directory / f"{block_id}.pkl"
 
     def load(self, block_id: str) -> dict | None:
         if not self.read:
@@ -59,4 +65,10 @@ class BlockCache:
 
     def cached_blocks(self) -> list[str]:
         directory = Path(self.root) / self.key
-        return sorted(p.stem for p in directory.glob("*.pkl")) if directory.exists() else []
+        if not directory.exists():
+            return []
+        paths = list(directory.glob("*.pkl"))
+        if self.variant:
+            paths = [p for p in paths if p.stem in {"condition", "ocr_doctr", "ocr_easyocr_hindi"}]
+            paths.extend((directory / f"output-{self.variant}").glob("*.pkl"))
+        return sorted(p.stem for p in paths)

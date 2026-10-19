@@ -8,6 +8,12 @@ export interface BlockMeta {
 
 export type BlockStatus = "idle" | "running" | "done" | "error" | "skipped";
 
+export interface InferenceAttempt {
+  model: string; attempt: number; sampling: Record<string, number>; outcome: string;
+}
+export interface FailureDetails {
+  code: string; partialOutput: string; inference: InferenceAttempt[];
+}
 export interface RunEvent {
   block_id?: string;
   status: BlockStatus | "complete";
@@ -15,6 +21,10 @@ export interface RunEvent {
   error?: string;
   reason?: string;
   cached?: boolean;
+  detail?: string;
+  error_code?: string;
+  partial_output?: string;
+  inference?: InferenceAttempt[];
 }
 
 export interface SampleMeta {
@@ -62,6 +72,15 @@ export interface TranslateOutput {
   translation_error?: string;
 }
 
+export interface OutputConfig { structured: boolean; template: Record<string, unknown> | null }
+export interface OutputPreset { id: string; label: string; template: Record<string, unknown> }
+export interface OutputOptions { presets: OutputPreset[]; default_template: Record<string, unknown> }
+export async function fetchOutputOptions(): Promise<OutputOptions> {
+  const response = await fetch(`${API_BASE}/output-options`);
+  if (!response.ok) throw new Error('Could not load output templates. Restart the API server and reload.');
+  return response.json();
+}
+
 /** Either an uploaded file or a named sample from samples/demo/. */
 export type RunInput = { file: File } | { sample: string };
 
@@ -82,15 +101,23 @@ export async function fetchSamples(): Promise<SampleMeta[]> {
 export async function startRun(
   input: RunInput,
   enabledBlocks: string[],
-  useCache: boolean
+  useCache: boolean,
+  outputConfig?: OutputConfig
 ): Promise<string> {
   const form = new FormData();
   if ("file" in input) form.append("image", input.file);
   else form.append("sample", input.sample);
   form.append("enabled_blocks", JSON.stringify(enabledBlocks));
   form.append("use_cache", String(useCache));
+  if (outputConfig) {
+    form.append("structured_output", String(outputConfig.structured));
+    if (outputConfig.structured) form.append("output_template", JSON.stringify(outputConfig.template));
+  }
   const res = await fetch(`${API_BASE}/pipeline/run`, { method: "POST", body: form });
-  if (!res.ok) throw new Error(`failed to start run: ${res.status}`);
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.detail ?? `failed to start run: ${res.status}`);
+  }
   const data = await res.json();
   return data.run_id as string;
 }

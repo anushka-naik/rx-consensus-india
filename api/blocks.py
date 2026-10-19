@@ -53,7 +53,17 @@ def _condition_to_public(result: dict) -> dict:
 def _make_ocr_run(engine: Callable) -> Callable[[dict], dict]:
     def _run(inputs: dict) -> dict:
         result = engine(inputs["conditioned"])
-        return {"text": result["text"], "export": result.get("export")}
+        output = {"text": result["text"], "export": result.get("export")}
+        # Preserve Indic detection boxes for the UI evidence overlay. Convert
+        # numpy scalar coordinates before exposing them over JSON/SSE.
+        if "raw" in result:
+            output["regions"] = [
+                {"bbox": [[float(x), float(y)] for x, y in bbox],
+                 "text": text, "confidence": float(confidence)}
+                for bbox, text, confidence in result["raw"]
+            ]
+            output["dimensions"] = list(inputs["conditioned"].shape[:2])
+        return output
 
     return _run
 
@@ -168,3 +178,50 @@ BLOCKS: dict[str, Block] = {
         ),
     ]
 }
+
+
+def configured_blocks(structured: bool, template: dict) -> dict[str, Block]:
+    """Per-run callables keep concurrent output configurations isolated."""
+    from dataclasses import replace
+
+    from pipeline.agreement import compare_template_extractions
+    from pipeline.extraction_medgemma import read_plain_text
+    from pipeline.output_templates import DEFAULT_TEMPLATE
+
+    configured = dict(BLOCKS)
+
+    def extract_text(inputs):
+        if not inputs.get("text"):
+            return {"fields": None, "skipped_reason": "no OCR text"} if structured else {"text": "", "structured": False}
+        if not structured:
+            return read_plain_text(text=inputs["text"])
+        return {"fields": extract_fields(inputs["text"], template=template)}
+
+    def extract_image(inputs):
+        if not structured:
+            return read_plain_text(image=inputs["conditioned"])
+        return {"fields": extract_fields_from_image(inputs["conditioned"], template=template)}
+
+    def translate(inputs):
+        fields = inputs.get("fields")
+        if not isinstance(fields, dict) or "error" in fields:
+            return {"fields": fields, "original_fields": fields, "translated": False}
+        return {**translate_fields(fields, template=template), "original_fields": fields}
+
+    def agree(inputs):
+        by_extractor = {EXTRACTOR_FOR[dep]: out for dep, out in inputs["by_dep"].items()}
+        compare = compare_extractions if template == DEFAULT_TEMPLATE else compare_template_extractions
+        result = compare({src: out.get("fields") for src, out in by_extractor.items()})
+        before = compare({src: out.get("original_fields") for src, out in by_extractor.items()})
+        result["before_translation"] = before["summary"]
+        result["translated"] = {src: bool(out.get("translated")) for src, out in by_extractor.items()}
+        return result
+
+    for block_id, block in BLOCKS.items():
+        if block.kind == "extract":
+            configured[block_id] = replace(block, run=extract_image if block_id.endswith("_image") else extract_text)
+        elif block.kind == "translate":
+            configured[block_id] = replace(block, run=translate)
+        elif block.kind == "agree":
+            configured[block_id] = replace(block, run=agree)
+    return configured

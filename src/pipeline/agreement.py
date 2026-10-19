@@ -274,3 +274,41 @@ def compare_extractions(extractions: dict[str, dict | None]) -> dict:
         "agreement_rate": round(levels["agree"] / len(rows), 3) if rows else None,
     }
     return result
+
+
+def compare_template_extractions(extractions: dict[str, dict | None]) -> dict:
+    """Compare arbitrary template leaf paths. Custom arrays align by index.
+
+    The clinical default keeps its drug-name alignment in compare_extractions;
+    arbitrary list items have no universal semantic identifier.
+    """
+    sources = {src: fields for src, fields in extractions.items()
+               if isinstance(fields, dict) and "error" not in fields}
+    excluded = {src: str(fields.get("error")) if isinstance(fields, dict) else "no output"
+                for src, fields in extractions.items() if src not in sources}
+    result = {"sources": list(sources), "excluded": excluded, "rows": [],
+              "note": "Custom-template list items are compared by position."}
+    if len(sources) < 2:
+        result["note"] = "Agreement needs at least two successful extractions."
+        result["summary"] = {"agree": 0, "majority": 0, "conflict": 0, "agreement_rate": None}
+        return result
+
+    def flatten(value, path=""):
+        if isinstance(value, dict):
+            return {key: leaf for k, v in value.items()
+                    for key, leaf in flatten(v, f"{path}.{k}" if path else k).items()}
+        if isinstance(value, list):
+            return {key: leaf for i, v in enumerate(value)
+                    for key, leaf in flatten(v, f"{path}[{i}]").items()}
+        return {path: _as_str(value)}
+
+    flattened = {src: flatten(fields) for src, fields in sources.items()}
+    keys = dict.fromkeys(key for fields in flattened.values() for key in fields)
+    result["rows"] = [row for key in keys
+                      if (row := _vote_row(key, {src: values.get(key) for src, values in flattened.items()}))]
+    levels = Counter(row["level"] for row in result["rows"])
+    result["summary"] = {
+        "agree": levels["agree"], "majority": levels["majority"], "conflict": levels["conflict"],
+        "agreement_rate": round(levels["agree"] / len(result["rows"]), 3) if result["rows"] else None,
+    }
+    return result

@@ -61,6 +61,8 @@ export interface GraphState {
   output: Record<string, unknown>;
   error: Record<string, string>;
   cached: Record<string, boolean>;
+  detail?: Record<string, string>;
+  failureDetails?: Record<string, import("./api").FailureDetails>;
 }
 
 /** By default, enable everything except every slot's non-first alternate
@@ -120,6 +122,7 @@ function buildNodeData(
     onClick: () => onNodeClick(b.id),
     cached: graphState.cached[b.id] ?? false,
     output: graphState.output[b.id],
+    detail: graphState.detail?.[b.id],
   };
 }
 

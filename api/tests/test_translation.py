@@ -7,6 +7,7 @@ import json
 import pytest
 
 from pipeline import translation_medgemma as tm
+from pipeline import ollama_client
 
 LATIN = {
     "patient": {"name": "Ramesh Kumar", "age": "45"},
@@ -22,6 +23,12 @@ class _FakeResponse:
     def __init__(self, content: str):
         self._content = content
 
+    def iter_lines(self):
+        yield json.dumps({"message": {"content": self._content}, "done": True, "done_reason": "stop"}).encode()
+
+    def close(self):
+        pass
+
     def raise_for_status(self):
         pass
 
@@ -34,11 +41,11 @@ def fake_ollama(monkeypatch):
     calls = []
 
     def install(content: str):
-        def fake_post(url, json, timeout):  # noqa: A002 -- mirrors requests.post
+        def fake_post(url, json, timeout, **kwargs):  # noqa: A002 -- mirrors requests.post
             calls.append(json)
             return _FakeResponse(content)
 
-        monkeypatch.setattr(tm.requests, "post", fake_post)
+        monkeypatch.setattr(ollama_client.requests, "post", fake_post)
         return calls
 
     return install

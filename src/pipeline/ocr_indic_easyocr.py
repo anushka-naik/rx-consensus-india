@@ -17,9 +17,12 @@ without training; PLATTER/doctr-indic remains worth trying later for a
 possible accuracy upgrade.
 """
 
+import threading
+
 import numpy as np
 
 _reader = None
+READER_LOCK = threading.RLock()
 
 
 def _get_reader():
@@ -37,6 +40,7 @@ def run_indic_ocr(conditioned_gray: np.ndarray) -> dict:
     Returns EasyOCR's raw (bbox, text, confidence) triples alongside a
     flattened plain-text string for quick inspection.
     """
-    results = _get_reader().readtext(conditioned_gray, detail=1)
+    with READER_LOCK:
+        results = _get_reader().readtext(conditioned_gray, detail=1)
     text = "\n".join(entry[1] for entry in results)
     return {"raw": results, "text": text}

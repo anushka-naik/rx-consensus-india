@@ -1,5 +1,6 @@
 import { Fragment, type CSSProperties } from "react";
-import type { AgreementOutput, AgreementRow, BlockMeta, TranslateOutput } from "./api";
+import type { AgreementOutput, AgreementRow, BlockMeta, TranslateOutput, InferenceAttempt } from "./api";
+import { FailureNotice, InferenceNotice } from "./InferenceNotice";
 import { blockCopy, SOURCE_NAMES } from "./blockCopy";
 import type { GraphState } from "./PipelineGraph";
 import { agreementColors, colors, fonts, shadow } from "./theme";
@@ -62,14 +63,8 @@ export function OutputPanel({ block, blocks, graphState, onClose }: Props) {
       </div>
 
       <div style={{ padding: "20px 24px 32px", overflowY: "auto", flex: 1 }}>
-        {error && (
-          <>
-            <p style={{ margin: "0 0 8px", fontSize: 13, fontWeight: 600, color: colors.status.error }}>
-              This step failed.
-            </p>
-            <pre style={codeFrameStyle}>{error}</pre>
-          </>
-        )}
+        {error && <FailureNotice message={error} details={graphState.failureDetails?.[block.id]} />}
+        {!error && <InferenceNotice attempts={output?.inference as InferenceAttempt[] | undefined} />}
 
         {!error &&
           block.kind === "condition" &&
@@ -81,7 +76,7 @@ export function OutputPanel({ block, blocks, graphState, onClose }: Props) {
                 style={{ maxWidth: "100%", borderRadius: 6, border: `1px solid ${colors.border}` }}
               />
               <figcaption style={captionStyle}>
-                The page after deskewing, shadow flattening and binarization; this is what every
+                The page after deskewing and shadow flattening; this is what every
                 later step reads.
               </figcaption>
             </figure>
@@ -96,8 +91,8 @@ export function OutputPanel({ block, blocks, graphState, onClose }: Props) {
 
         {!error && block.kind === "extract" && output && (
           <>
-            <SectionHeading>Extracted fields</SectionHeading>
-            <pre style={codeFrameStyle}>{JSON.stringify(output.fields ?? output, null, 2)}</pre>
+            <SectionHeading>{typeof output.text === "string" ? "Plain text output" : "Extracted fields"}</SectionHeading>
+            <pre style={codeFrameStyle}>{typeof output.text === "string" ? output.text : JSON.stringify(output.fields ?? output, null, 2)}</pre>
           </>
         )}
 
@@ -112,7 +107,7 @@ export function OutputPanel({ block, blocks, graphState, onClose }: Props) {
         {!error && !output && (
           <p style={{ fontSize: 13.5, color: colors.textMuted, margin: 0, lineHeight: 1.5 }}>
             {status === "running"
-              ? "This step is running. Its output will appear here when it finishes."
+              ? graphState.detail?.[block.id] ?? "This step is running. Its output will appear here when it finishes."
               : status === "skipped"
                 ? "This step was skipped because an earlier step it depends on failed."
                 : "Run the pipeline to see this step's output."}

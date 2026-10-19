@@ -20,9 +20,9 @@ from __future__ import annotations
 import json
 import unicodedata
 
-import requests
 
-from pipeline.extraction_medgemma import MODEL, OLLAMA_URL
+from pipeline.ollama_client import DEFAULT_TIMEOUT, MODEL, chat
+from pipeline.output_templates import template_schema, validation_error
 
 SCHEMA_KEYS = {"patient", "conditions", "medications", "vitals", "allergies"}
 
@@ -66,33 +66,33 @@ def needs_translation(fields: dict) -> bool:
     return any(_is_non_latin_letter(ch) for s in _strings(fields) for ch in s)
 
 
-def translate_fields(fields: dict, timeout: float = 180.0) -> dict:
+def translate_fields(fields: dict, timeout: float = DEFAULT_TIMEOUT, *, template: dict | None = None) -> dict:
     """Returns {"fields": <English fields>, "translated": bool}, plus
     "translation_error" (with the original fields) if translation failed."""
     if not needs_translation(fields):
         return {"fields": fields, "translated": False}
 
-    response = requests.post(
-        OLLAMA_URL,
-        json={
+    response = chat(
+        {
             "model": MODEL,
             "messages": [
                 {"role": "system", "content": TRANSLATE_PROMPT},
                 {"role": "user", "content": json.dumps(fields, ensure_ascii=False)},
             ],
-            "format": "json",
+            "format": template_schema(template) if template is not None else "json",
             "stream": False,
         },
         timeout=timeout,
     )
-    response.raise_for_status()
-    raw = response.json()["message"]["content"]
+    raw = response["message"]["content"]
     try:
         translated = json.loads(raw)
     except json.JSONDecodeError:
         return {"fields": fields, "translated": False,
                 "translation_error": "model did not return valid JSON", "raw": raw}
-    if not isinstance(translated, dict) or not SCHEMA_KEYS <= set(translated):
+    if (not isinstance(translated, dict)
+        or (template is None and not SCHEMA_KEYS <= set(translated))
+        or (template is not None and validation_error(translated, template_schema(template)))):
         return {"fields": fields, "translated": False,
                 "translation_error": "model output did not match the extraction schema",
                 "raw": raw}

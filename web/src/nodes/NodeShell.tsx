@@ -8,6 +8,7 @@ export interface NodeShellData {
   onToggle: () => void;
   onClick: () => void;
   cached?: boolean;
+  detail?: string;
   footer?: React.ReactNode;
   [key: string]: unknown;
 }
@@ -23,6 +24,7 @@ const STATUS_TEXT: Record<string, string> = {
 
 function statusLine(data: NodeShellData): string {
   if (!data.enabled) return "Off";
+  if (data.status === "running" && data.detail) return data.detail;
   const text = STATUS_TEXT[data.status] ?? data.status;
   return data.status === "done" && data.cached ? `${text}, from cache` : text;
 }

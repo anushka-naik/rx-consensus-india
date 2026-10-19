@@ -57,3 +57,51 @@ translated, drug names/doses/abbreviations kept as-is) so the agreement
 step compares like with like. Extractions already in English pass
 through without a model call. The agreement panel shows the summary
 before vs. after translation.
+
+## Experimental workbench
+
+A synthetic **printed** prescription is included in `samples/demo/synthetic_printed_smoke_test.png` for exercising the UI. It comes from `scripts/make_placeholder_sample.py` and does not establish handwriting accuracy.
+
+The UI has four workspaces:
+
+- **Pipeline:** existing live graph, branch presets, and per-block output inspection.
+- **Stress test:** blur, gradient shadow, rotation, JPEG quality, and a centered occlusion band. The preview and uploaded variation use the same transformation. Rotation expands the canvas to preserve page content. A clean baseline sends the original image bytes. Changing sliders does not start inference; press **Run this variation**.
+- **Evidence & review:** compare field votes, inspect candidate OCR boxes on the conditioned page, select a crop by dragging, and run a 2× crop retry through the enabled branches. Crop results remain separate from the original extraction. A whole-page selection button provides a keyboard-accessible fallback. EasyOCR caches created before evidence metadata was added need a live refresh to show boxes.
+- **Experiments:** session run history, settings, branch configuration, cache counts, elapsed time, field agreement, manually labeled error statistics, and acceptance/coverage curves. JSON exports include original predictions, current review decisions, and timestamped review events. Export before reloading; the notebook lives in browser memory.
+
+The acceptance slider uses `1 - normalized vote entropy`, requiring a non-null consensus. This is an experimental policy score, not a calibrated probability. Accuracy is computed only from manually labeled predictions; saving a correction counts the original prediction as wrong. Candidate boxes are text matches, not verified provenance, and direct-image extraction does not have box attribution. All extraction paths still share MedGemma; enabling three paths does not introduce a third independent model family. Crop retry is user-triggered and does not automatically alter the original record or generate FHIR.
+
+For comparisons, keep page and enabled branches fixed, distinguish saved replay from live timing, and group all variants of a source page together in any later evaluation split. The notebook does not infer correctness, hallucination, or omission rates without ground-truth labels.
+
+### Stress-test results and output templates
+
+The **Stress test** tab now shows a **Run output** section directly below the input previews, updating as OCR and extraction branches finish. It includes raw OCR text, MedGemma JSON or plain text, failures, field-agreement totals, and links to review and experiment history. Each history row also expands to show its recorded outputs and template.
+
+The global **Structured output** checkbox applies to the next run:
+
+- **On:** select a clinical, medications-only, or patient/vitals preset, or edit the JSON example under **Choose or edit output template**. Keys define output fields; `null` means nullable text. A list must contain one example item (e.g. `[null]` or `[{"name": null}]`). Number and boolean examples specify those types. Missing facts become null or empty lists; example values are not defaults. The API derives a JSON Schema, sends it to Ollama, and validates the result.
+- **Off:** OCR remains available and MedGemma returns plain-text transcription without a JSON format constraint. Translation and field agreement are inactive because they operate on structured fields. The template is retained for re-enabling structured output.
+
+Each run and crop retry snapshots its configuration. Extraction/translation caches are partitioned by mode and template; image conditioning and OCR are shared. Custom templates support field review and comparison, but custom lists align by item position (the full clinical preset retains medication-name matching). Re-run the default prewarm script to populate the new structured-output cache namespace; older extraction caches are not reused for the new constrained prompts.
+
+### Slow local inference and timeouts
+
+MedGemma calls share one inference slot per API process; OCR still runs in parallel. Waiting for another model branch happens before the HTTP request, so it does not use up that branch's socket timeout. The UI shows whether a branch is waiting for the model, reading the image, or generating a response (with received-character counts).
+
+The Ollama client streams responses with a 5-second connection timeout, up to 300 seconds of socket inactivity (including vision prefill), and a 600-second generation budget checked between chunks. Queue waiting has a separate 600-second limit. Generation is capped at 2,048 output tokens; truncated or incomplete responses are errors rather than accepted records. An Ollama token-repetition abort or a detected plain-text word/phrase loop triggers an automatic retry: one extra attempt at temperature 0.2, repetition penalty 1.15, a 128-token repetition window and seed 42. Both attempts share the generation time budget; transport errors and output truncation are not retried. If a complex page still stalls, use a smaller crop or turn off the direct-image branch; rerun with saved results enabled to reuse successful branches. Output cache version 3 separates the recovery and plain-transcription prompt changes from prior results. Successful block outputs include inference-attempt sampling and outcome metadata; recovered readings are visibly marked. If both attempts repeat, the branch is unavailable and its incomplete text remains diagnostic only, excluded from agreement. The image-failure card can switch the next run to OCR-only mode: conditioning plus docTR and EasyOCR Hindi, structured output off, all MedGemma/translation/agreement branches off. Templates are retained. This is a real engine fallback, not a claim that sampling changes make MedGemma a reliable reader of blurred Devanagari handwriting. Both repeat-aborted and token-truncated partial results remain unavailable for consensus.
+
+Plain-text streaming also stops early after sustained repetition of a short word or phrase, including Devanagari and text without spaces. This heuristic is disabled for schema-constrained output so repeated JSON shapes and null fields remain valid. Failed degraded runs offer **Run clean baseline**, which reruns the original source without simulated degradation. Neither early termination nor the alternative OCR engines establish transcription accuracy; inspect readings against the source.
+
+### Line reading experiment
+
+Open **Line reading**, choose **Hindi / Devanagari · EasyOCR** or **English / Latin · docTR**, and select **Detect & read lines**. This separate path uses the original upload/sample, unless the option to apply current stress settings is selected. It does not use the full-page conditioning/deskew step. Detection uses EasyOCR's installed CRAFT detector; adjacent detections with sufficient vertical overlap and small horizontal gaps are merged into padded lines. Clear column gutters split reading order; complex layouts, spanning headings, skewed or touching lines require manual inspection. No new checkpoints or cloud services are used.
+
+Each line is recognized independently. Low-scoring or empty readings receive one CLAHE contrast alternative. A crop retry always compares both variants. The higher engine score determines the displayed candidate, and differing alternatives remain visible and flagged for review. Scores are not calibrated accuracy probabilities. Hindi handwriting accuracy remains an open evaluation question; selecting a recognizer that does not support the page script can produce garbage even on clean text.
+
+Click a region or its text row to inspect it. Drag on the page to adjust the selected crop, then **Retry selected crop**. Drag and **Add region as new line** for missed text (including an individual word); move added lines into position using **Move earlier/later**. A failed line does not erase successful siblings. Changes and retries invalidate previous structured results, require fresh review, and retain previous predictions in an audit trail.
+
+Correct line text and explicitly verify/include it before **Extract from reviewed lines**. Extraction uses the global structured template and only included text; the full transcript still shows unreviewed regions and unreadable markers. Source-line IDs identify the extractor input and are not verified per-field attribution. There is no automatic language-model coherence rewrite that can silently replace source text.
+
+Paste a known reference into **Ground-truth transcript** to measure CER and WER on the current OCR predictions before manual corrections. An optional pasted full-page transcript supplies a baseline comparison. Metrics normalize NFC and whitespace, count Unicode code points rather than graphemes, include unreadable markers, and can exceed 100% for insertions. These are per-page evaluation tools, not an assertion of an accuracy improvement. Export includes image SHA-256, dimensions, engine, crop boxes, readings/alternatives, initial transcript, edits, review actions, structured output, and evaluation inputs/results. Line results stay in this workspace while navigating tabs; use **Export evidence** before reloading or starting a new line run. They are separate from the full-page Experiments history.
+
+The line API accepts PNG/JPEG-decodable images up to 20 MB and 20 megapixels, at most 160 lines per page, and explicit pixel-coordinate regions for retries. OCR calls share engine locks with the full-page paths. The existing full-page DAG and its saved-result cache remain available for comparison.

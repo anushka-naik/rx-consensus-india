@@ -17,6 +17,7 @@ import asyncio
 from api.blocks import Block
 from api.cache import BlockCache
 from api.run_state import record_event
+from pipeline.ollama_client import inference_trace, progress_updates
 
 
 def reachable_blocks(blocks: dict[str, Block], enabled: set[str]) -> set[str]:
@@ -74,7 +75,21 @@ async def execute_run(
             if cached:
                 await asyncio.sleep(cache.replay_delay)
             else:
-                result = await loop.run_in_executor(None, block.run, gather_inputs(block))
+                inputs = gather_inputs(block)
+
+                def invoke():
+                    def progress(detail):
+                        loop.call_soon_threadsafe(
+                            record_event, run_id,
+                            {"block_id": block_id, "status": "running", "detail": detail},
+                        )
+                    with progress_updates(progress), inference_trace() as trace:
+                        result = block.run(inputs)
+                        if trace:
+                            result = {**result, "inference": trace}
+                        return result
+
+                result = await loop.run_in_executor(None, invoke)
                 if use_cache:
                     cache.save(block_id, result)
             outputs[block_id] = result
@@ -86,7 +101,10 @@ async def execute_run(
             )
         except Exception as exc:  # noqa: BLE001 -- surfaced to the client, not swallowed
             failed.add(block_id)
-            record_event(run_id, {"block_id": block_id, "status": "error", "error": str(exc)})
+            event = {"block_id": block_id, "status": "error", "error": str(exc)}
+            if getattr(exc, "error_code", None):
+                event.update(error_code=exc.error_code, partial_output=exc.partial_output, inference=exc.inference)
+            record_event(run_id, event)
 
     def should_skip(block_id: str) -> bool:
         block = blocks[block_id]

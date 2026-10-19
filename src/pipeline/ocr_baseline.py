@@ -5,10 +5,13 @@ arbitration. Purpose is proving the S0 -> S1 path works end to end on a
 real photographed page before the full 7-engine bank is built out.
 """
 
+import threading
+
 import numpy as np
 from doctr.models import ocr_predictor
 
 _model = None
+MODEL_LOCK = threading.RLock()
 
 
 def _get_model():
@@ -25,7 +28,8 @@ def run_ocr(conditioned_gray: np.ndarray) -> dict:
     string for quick inspection.
     """
     rgb = np.stack([conditioned_gray] * 3, axis=-1)
-    result = _get_model()([rgb])
+    with MODEL_LOCK:
+        result = _get_model()([rgb])
     export = result.export()
     text = "\n".join(
         " ".join(word["value"] for word in line["words"])

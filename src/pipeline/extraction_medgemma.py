@@ -25,10 +25,9 @@ import json
 
 import cv2
 import numpy as np
-import requests
+from pipeline.ollama_client import DEFAULT_TIMEOUT, MODEL, OLLAMA_URL, chat
 
-OLLAMA_URL = "http://localhost:11434/api/chat"
-MODEL = "medgemma:latest"
+from pipeline.output_templates import template_schema, validation_error
 
 SCHEMA_PROMPT = """You are extracting structured data from OCR'd text of a \
 handwritten Indian clinical record. Extract only what is explicitly present \
@@ -64,39 +63,54 @@ If a field has no information in the image, use null or an empty list as \
 appropriate. Do not include any explanation, only the JSON object."""
 
 
-def _parse_json_response(response: requests.Response) -> dict:
-    response.raise_for_status()
-    raw = response.json()["message"]["content"]
+def _parse_json_response(response: dict, schema: dict | None = None) -> dict:
+    raw = response["message"]["content"]
     try:
-        return json.loads(raw)
+        fields = json.loads(raw)
+        if schema is not None and (error := validation_error(fields, schema)):
+            return {"error": f"model output did not match the template: {error}", "raw": raw}
+        return fields
     except json.JSONDecodeError:
         return {"error": "model did not return valid JSON", "raw": raw}
 
 
-def extract_fields(ocr_text: str, timeout: float = 60.0) -> dict:
+def _output_prompt(template: dict | None, from_image: bool) -> str:
+    if template is None:
+        return IMAGE_SCHEMA_PROMPT if from_image else SCHEMA_PROMPT
+    source = "photographed handwritten clinical record" if from_image else "OCR text of a handwritten clinical record"
+    return (
+        f"Extract structured data from the {source}. Return a single JSON object "
+        "with exactly the structure and keys of the template below. Template values "
+        "are type examples, NEVER facts or defaults to copy. A list's example describes "
+        "each item; return [] when no items are present. Use null for missing scalar "
+        "values. Extract only explicit source information. Do not invent or infer values. "
+        "No commentary.\nTemplate:\n" + json.dumps(template, ensure_ascii=False)
+    )
+
+
+def extract_fields(ocr_text: str, timeout: float = DEFAULT_TIMEOUT, *, template: dict | None = None) -> dict:
     """Prompts local MedGemma (via Ollama) for schema-constrained JSON
     extraction from OCR text.
 
     Returns the parsed dict on success, or a dict with an "error" key
     (plus the raw model output) if the model didn't return valid JSON.
     """
-    response = requests.post(
-        OLLAMA_URL,
-        json={
+    response = chat(
+        {
             "model": MODEL,
             "messages": [
-                {"role": "system", "content": SCHEMA_PROMPT},
+                {"role": "system", "content": _output_prompt(template, False)},
                 {"role": "user", "content": ocr_text},
             ],
-            "format": "json",
+            "format": template_schema(template) if template is not None else "json",
             "stream": False,
         },
         timeout=timeout,
     )
-    return _parse_json_response(response)
+    return _parse_json_response(response, template_schema(template) if template is not None else None)
 
 
-def extract_fields_from_image(image: np.ndarray, timeout: float = 120.0) -> dict:
+def extract_fields_from_image(image: np.ndarray, timeout: float = DEFAULT_TIMEOUT, *, template: dict | None = None) -> dict:
     """Prompts local MedGemma (via Ollama) for schema-constrained JSON
     extraction directly from a page image, bypassing OCR entirely.
 
@@ -109,17 +123,39 @@ def extract_fields_from_image(image: np.ndarray, timeout: float = 120.0) -> dict
         return {"error": "could not encode image for MedGemma"}
     b64_image = base64.b64encode(buf.tobytes()).decode("ascii")
 
-    response = requests.post(
-        OLLAMA_URL,
-        json={
+    response = chat(
+        {
             "model": MODEL,
             "messages": [
-                {"role": "system", "content": IMAGE_SCHEMA_PROMPT},
+                {"role": "system", "content": _output_prompt(template, True)},
                 {"role": "user", "content": "", "images": [b64_image]},
             ],
-            "format": "json",
+            "format": template_schema(template) if template is not None else "json",
             "stream": False,
         },
         timeout=timeout,
     )
-    return _parse_json_response(response)
+    return _parse_json_response(response, template_schema(template) if template is not None else None)
+
+
+def read_plain_text(*, text: str | None = None, image: np.ndarray | None = None,
+                    timeout: float = DEFAULT_TIMEOUT) -> dict:
+    """Read the source as plain text, without a JSON output constraint."""
+    user = {"role": "user", "content": text or "Transcribe this page."}
+    if image is not None:
+        ok, buf = cv2.imencode(".png", image)
+        if not ok:
+            return {"error": "could not encode image for MedGemma"}
+        user["images"] = [base64.b64encode(buf.tobytes()).decode("ascii")]
+    response = chat(
+        {"model": MODEL, "stream": False, "messages": [
+            {"role": "system", "content": (
+                "Transcribe the supplied document faithfully as plain text. "
+                "Keep the original script, language, numbers and line order. Transcribe each visible line once. "
+                "Mark illegible content as [unreadable]; do not guess or add inferred context. "
+                "Return only the transcription, without JSON or commentary."
+            )}, user,
+        ]},
+        timeout=timeout,
+    )
+    return {"text": response["message"]["content"], "structured": False}

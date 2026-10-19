@@ -22,7 +22,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from api import main  # noqa: E402
-from api.blocks import BLOCKS  # noqa: E402
+from api.blocks import BLOCKS, configured_blocks
+from pipeline.output_templates import DEFAULT_TEMPLATE, output_cache_key  # noqa: E402
 from api.cache import DEFAULT_CACHE_DIR, BlockCache, image_key  # noqa: E402
 from api.graph import execute_run  # noqa: E402
 from api.run_state import create_run, get_run  # noqa: E402
@@ -39,10 +40,10 @@ def prewarm(refresh: bool) -> int:
         print(f"\n{name}")
         start = time.monotonic()
         cache = BlockCache(
-            DEFAULT_CACHE_DIR, image_key(path.read_bytes()), read=not refresh, replay_delay=0
+            DEFAULT_CACHE_DIR, image_key(path.read_bytes()), read=not refresh, replay_delay=0, variant=output_cache_key(True, DEFAULT_TEMPLATE)
         )
         state = create_run()
-        asyncio.run(execute_run(state.run_id, BLOCKS, set(BLOCKS), str(path), cache=cache))
+        asyncio.run(execute_run(state.run_id, configured_blocks(True, DEFAULT_TEMPLATE), set(BLOCKS), str(path), cache=cache))
         for event in get_run(state.run_id).events:
             if "block_id" not in event or event["status"] == "running":
                 continue

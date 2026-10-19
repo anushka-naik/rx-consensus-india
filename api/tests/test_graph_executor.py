@@ -177,3 +177,44 @@ def test_cache_read_disabled_reruns_and_refreshes(tmp_path):
     asyncio.run(execute_run(replay.run_id, blocks, enabled, "fake.png",
                             cache=BlockCache(tmp_path, key="img1", read=True, replay_delay=0)))
     assert _events_by_block(replay.run_id)["ocr_a"]["output"] == {"text": "fresh"}
+
+
+def test_inference_progress_reaches_sse_before_terminal_result():
+    from pipeline.ollama_client import _notify
+
+    def infer(inputs):
+        _notify("Waiting for the local MedGemma slot…")
+        _notify("MedGemma is generating · 100 characters received")
+        return {"text": "complete"}
+
+    blocks = {"read": Block(id="read", kind="extract", label="Read", depends_on=(), run=infer)}
+    state = create_run()
+    asyncio.run(execute_run(state.run_id, blocks, set(blocks), "fake.png"))
+    events = get_run(state.run_id).events
+    progress = [e["detail"] for e in events if e.get("detail")]
+    assert progress == ["Waiting for the local MedGemma slot…", "MedGemma is generating · 100 characters received"]
+    assert events[-2]["status"] == "done"
+    assert events[-1] == {"status": "complete"}
+
+
+def test_repetition_failure_keeps_diagnostics_out_of_outputs_and_allows_sibling():
+    from pipeline.ollama_client import RepetitionError
+
+    def fail(inputs):
+        exc = RepetitionError('Reading unavailable', 'unverified partial')
+        exc.inference = [{'attempt': 1, 'outcome': 'repetition_abort'}]
+        raise exc
+
+    blocks = {
+        'image': Block(id='image', kind='extract', label='Image', depends_on=(), run=fail),
+        'ocr': Block(id='ocr', kind='ocr', label='OCR', depends_on=(), run=lambda _: {'text': 'OCR result'}),
+    }
+    state = create_run()
+    asyncio.run(execute_run(state.run_id, blocks, set(blocks), 'fake.png'))
+    by_block = _events_by_block(state.run_id)
+    assert by_block['image']['status'] == 'error'
+    assert by_block['image']['error_code'] == 'model_repetition'
+    assert by_block['image']['partial_output'] == 'unverified partial'
+    assert 'output' not in by_block['image']
+    assert by_block['ocr']['status'] == 'done'
+    assert state.events[-1] == {'status': 'complete'}

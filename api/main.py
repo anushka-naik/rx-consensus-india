@@ -13,12 +13,16 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 
 from api import cache as cache_mod
-from api.blocks import BLOCKS
+from api.blocks import BLOCKS, Block, configured_blocks
+from pipeline.output_templates import DEFAULT_TEMPLATE, PRESETS, output_cache_key, template_schema
 from api.cache import BlockCache, image_key
 from api.graph import execute_run
 from api.run_state import create_run, get_run
 
+from api.segmentation import router as segmentation_router
+
 app = FastAPI(title="Pipeline demo API")
+app.include_router(segmentation_router)
 
 ALLOWED_CONTENT_TYPES = {"image/png", "image/jpeg"}
 SAMPLE_SUFFIXES = {".png", ".jpg", ".jpeg"}
@@ -49,6 +53,11 @@ def list_blocks() -> list[dict]:
     ]
 
 
+@app.get("/api/output-options")
+def output_options() -> dict:
+    return {"presets": PRESETS, "default_template": DEFAULT_TEMPLATE}
+
+
 @app.get("/api/samples")
 def list_samples() -> list[dict]:
     """Pre-loaded demo pages from samples/demo/, with how many blocks
@@ -56,7 +65,7 @@ def list_samples() -> list[dict]:
     cacheable = [b.id for b in BLOCKS.values() if b.cacheable]
     out = []
     for name, path in _sample_paths().items():
-        cached = BlockCache(cache_mod.DEFAULT_CACHE_DIR, image_key(path.read_bytes())).cached_blocks()
+        cached = BlockCache(cache_mod.DEFAULT_CACHE_DIR, image_key(path.read_bytes()), variant=output_cache_key(True, DEFAULT_TEMPLATE)).cached_blocks()
         out.append(
             {
                 "name": name,
@@ -81,6 +90,8 @@ async def start_run(
     image: UploadFile | None = File(None),
     sample: str | None = Form(None),
     use_cache: bool = Form(True),
+    structured_output: bool = Form(True),
+    output_template: str | None = Form(None),
 ) -> dict:
     """Runs either an uploaded image or a named sample from samples/demo/.
     Results are always written to the cache; `use_cache` controls whether
@@ -88,9 +99,25 @@ async def start_run(
     if (image is None) == (sample is None):
         raise HTTPException(400, "provide exactly one of image or sample")
     try:
-        enabled = set(json.loads(enabled_blocks))
-    except json.JSONDecodeError:
+        parsed_enabled = json.loads(enabled_blocks)
+        if not isinstance(parsed_enabled, list) or not all(isinstance(b, str) for b in parsed_enabled):
+            raise ValueError("enabled_blocks must be an array of strings")
+        enabled = set(parsed_enabled)
+        if enabled - BLOCKS.keys():
+            raise ValueError("unknown block id")
+    except (json.JSONDecodeError, ValueError, TypeError):
         raise HTTPException(400, "enabled_blocks must be a JSON array of block ids")
+
+    template = DEFAULT_TEMPLATE
+    if structured_output:
+        try:
+            template = json.loads(output_template) if output_template is not None else DEFAULT_TEMPLATE
+            template_schema(template)
+        except (ValueError, TypeError, RecursionError) as exc:
+            raise HTTPException(400, f"Invalid output template: {exc}")
+    else:
+        enabled = {b for b in enabled if BLOCKS[b].kind not in {"translate", "agree"}}
+    blocks = configured_blocks(structured_output, template)
 
     if sample is not None:
         path = _sample_paths().get(sample)
@@ -110,17 +137,19 @@ async def start_run(
     tmp.write(data)
     tmp.close()
 
-    cache = BlockCache(cache_mod.DEFAULT_CACHE_DIR, image_key(data), read=use_cache)
+    cache = BlockCache(cache_mod.DEFAULT_CACHE_DIR, image_key(data), read=use_cache,
+                       variant=output_cache_key(structured_output, template))
     state = create_run()
-    asyncio.create_task(_run_and_cleanup(state.run_id, enabled, tmp.name, cache))
+    asyncio.create_task(_run_and_cleanup(state.run_id, enabled, tmp.name, cache, blocks))
     return {"run_id": state.run_id}
 
 
 async def _run_and_cleanup(
-    run_id: str, enabled: set[str], image_path: str, cache: BlockCache
+    run_id: str, enabled: set[str], image_path: str, cache: BlockCache,
+    blocks: dict[str, Block] | None = None,
 ) -> None:
     try:
-        await execute_run(run_id, BLOCKS, enabled, image_path, cache=cache)
+        await execute_run(run_id, blocks if blocks is not None else BLOCKS, enabled, image_path, cache=cache)
     finally:
         Path(image_path).unlink(missing_ok=True)
 

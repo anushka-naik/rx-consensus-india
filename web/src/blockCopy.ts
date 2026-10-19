@@ -6,7 +6,7 @@ import type { BlockMeta } from "./api";
  * backend label for blocks not listed here.
  */
 const COPY: Record<string, { title: string; caption: string }> = {
-  condition: { title: "Image conditioning", caption: "Deskew, flatten shadows, binarize" },
+  condition: { title: "Image conditioning", caption: "Deskew and flatten shadows" },
   ocr_doctr: { title: "Latin-script OCR", caption: "docTR" },
   ocr_easyocr_hindi: { title: "Devanagari OCR", caption: "EasyOCR, Hindi model" },
   extract_medgemma_text_doctr: { title: "Extract from Latin text", caption: "MedGemma reads the docTR output" },

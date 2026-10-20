@@ -150,6 +150,33 @@ function TranslateView({ output }: { output: TranslateOutput }) {
         </>
       )}
       <pre style={codeFrameStyle}>{JSON.stringify(output.fields, null, 2)}</pre>
+      {output.lexicon && output.lexicon.length > 0 && (
+        <>
+          <SectionHeading>Drug names checked against the lexicon</SectionHeading>
+          <table style={{ ...tableStyle, marginBottom: 16 }}>
+            <thead>
+              <tr>
+                <th style={thStyle}>As read</th>
+                <th style={thStyle}>Matched to</th>
+                <th style={{ ...thStyle, textAlign: "right" }}>Score</th>
+              </tr>
+            </thead>
+            <tbody>
+              {output.lexicon.map((m, i) => (
+                <tr key={i}>
+                  <td style={tdStyle}>{m.read_as}</td>
+                  <td style={{ ...tdStyle, color: m.matched ? colors.text : colors.status.error }}>
+                    {m.matched ?? "Unmatched, left as read"}
+                  </td>
+                  <td style={{ ...tdStyle, textAlign: "right", color: colors.textMuted }}>
+                    {m.score != null ? Math.round(m.score) : "—"}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      )}
     </div>
   );
 }

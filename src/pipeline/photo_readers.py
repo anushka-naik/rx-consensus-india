@@ -17,7 +17,6 @@ from typing import Callable
 
 import numpy as np
 
-from pipeline.extraction_internvl import extract_fields_from_image_internvl, transcribe_image_internvl
 from pipeline.extraction_medgemma import extract_fields_from_image, read_plain_text
 from pipeline.extraction_qwen import extract_fields_from_image_qwen, transcribe_image_qwen
 
@@ -39,9 +38,5 @@ PHOTO_READERS: tuple[PhotoReader, ...] = (
     PhotoReader(
         "qwen", "Qwen2.5-VL", extract_fields_from_image_qwen,
         transcribe=transcribe_image_qwen, translator="sarvam",
-    ),
-    PhotoReader(
-        "internvl3", "InternVL3", extract_fields_from_image_internvl,
-        transcribe=transcribe_image_internvl, translator="sarvam",
     ),
 )

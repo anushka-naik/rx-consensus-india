@@ -66,11 +66,18 @@ export interface AgreementSummary {
   agreement_rate: number | null;
 }
 
+export interface LexiconMatch {
+  read_as: string;
+  matched: string | null;
+  score: number | null;
+}
+
 export interface TranslateOutput {
   fields: unknown;
   original_fields: unknown;
   translated: boolean;
   translation_error?: string;
+  lexicon?: LexiconMatch[];
 }
 
 export interface OutputConfig { structured: boolean; template: Record<string, unknown> | null }

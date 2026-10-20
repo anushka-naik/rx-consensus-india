@@ -24,6 +24,7 @@ import cv2
 from pipeline.agreement import compare_extractions, compare_template_extractions
 from pipeline.conditioning import condition_image
 from pipeline.extraction_medgemma import extract_fields, read_plain_text
+from pipeline.drug_lexicon import apply_lexicon
 from pipeline.ocr_baseline import run_ocr
 from pipeline.ocr_indic_easyocr import run_indic_ocr
 from pipeline.output_templates import DEFAULT_TEMPLATE
@@ -95,11 +96,12 @@ def _make_translate_run(translator: str, template: dict | None = None) -> Callab
         if not isinstance(fields, dict) or "error" in fields:
             # Nothing usable to translate; pass it on so agreement reports why.
             return {"fields": fields, "original_fields": fields, "translated": False}
+        matched, lexicon = apply_lexicon(fields)
         if translator == "sarvam":
-            translated = translate_fields_sarvam(fields)
+            translated = translate_fields_sarvam(matched)
         else:
-            translated = translate_fields(fields, template=template)
-        return {**translated, "original_fields": fields}
+            translated = translate_fields(matched, template=template)
+        return {**translated, "original_fields": fields, "lexicon": lexicon}
 
     return _run
 

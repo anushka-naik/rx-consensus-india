@@ -31,7 +31,7 @@ def main() -> int:
         page.goto("http://localhost:5173/")
         expect(page.get_by_role("group", name="Photo readers")).to_be_visible(timeout=20000)
 
-        for name in ("MedGemma", "InternVL3"):
+        for name in ("MedGemma",):
             expect(page.get_by_role("button", name=name, exact=True)).to_have_attribute("aria-pressed", "true")
             page.get_by_role("button", name=name, exact=True).click()
             expect(page.get_by_role("button", name=name, exact=True)).to_have_attribute("aria-pressed", "false")
@@ -41,7 +41,6 @@ def main() -> int:
         run_pipeline(page)
         open_agreement(page)
         expect(page.get_by_role("columnheader", name="Qwen2.5-VL")).to_be_visible()
-        expect(page.get_by_role("columnheader", name="InternVL3")).to_have_count(0)
         expect(page.get_by_role("columnheader", name="MedGemma")).to_have_count(0)
         page.screenshot(path=str(OUT / "picker_qwen_only_agreement.png"))
         page.get_by_role("button", name="Close").click()
@@ -50,7 +49,7 @@ def main() -> int:
         expect(page.get_by_role("button", name="All", exact=True)).to_have_attribute("aria-pressed", "true")
         run_pipeline(page)
         open_agreement(page)
-        for name in ("MedGemma", "Qwen2.5-VL", "InternVL3"):
+        for name in ("MedGemma", "Qwen2.5-VL"):
             expect(page.get_by_role("columnheader", name=name)).to_be_visible()
         page.screenshot(path=str(OUT / "picker_all_agreement.png"))
 

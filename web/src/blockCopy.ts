@@ -13,12 +13,10 @@ const COPY: Record<string, { title: string; caption: string }> = {
   extract_medgemma_text_easyocr: { title: "Extract from Devanagari text", caption: "MedGemma reads the EasyOCR output" },
   extract_medgemma_image: { title: "Extract from page image", caption: "MedGemma reads the photo, no OCR" },
   extract_qwen_image: { title: "Extract from page image (Qwen)", caption: "Qwen2.5-VL reads the photo, keeps the original script" },
-  extract_internvl3_image: { title: "Extract from page image (InternVL3)", caption: "InternVL3 reads the photo, keeps the original script" },
   translate_text_doctr: { title: "Translate to English", caption: "Latin-text extraction" },
   translate_text_easyocr: { title: "Translate to English", caption: "Devanagari-text extraction" },
   translate_medgemma_image: { title: "Translate to English", caption: "MedGemma page-image extraction" },
   translate_qwen_image: { title: "Translate to English (Sarvam)", caption: "Sarvam-Translate, one string at a time" },
-  translate_internvl3_image: { title: "Translate to English (Sarvam)", caption: "Sarvam-Translate, one string at a time" },
   agreement: { title: "Field agreement", caption: "Votes across the enabled extractions" },
 };
 

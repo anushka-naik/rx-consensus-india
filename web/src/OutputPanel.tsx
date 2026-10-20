@@ -152,7 +152,7 @@ function TranslateView({ output }: { output: TranslateOutput }) {
       <pre style={codeFrameStyle}>{JSON.stringify(output.fields, null, 2)}</pre>
       {output.lexicon && output.lexicon.length > 0 && (
         <>
-          <SectionHeading>Drug names checked against the lexicon</SectionHeading>
+          <div style={{ marginTop: 22 }}><SectionHeading>Drug names checked against the lexicon</SectionHeading></div>
           <table style={{ ...tableStyle, marginBottom: 16 }}>
             <thead>
               <tr>

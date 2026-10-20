@@ -101,9 +101,9 @@ export function PolicyCurve({ experiment }: { experiment: Experiment | undefined
     return { threshold, coverage: accepted.length / rows.length, accuracy, labeled: labeled.length };
   });
   return <div><svg viewBox="0 0 560 180" role="img" aria-label="Policy threshold versus accepted field coverage and manually labeled accuracy" className="policy-chart">
-    {[0, .5, 1].map(v => <g key={v}><line x1="40" x2="530" y1={140 - v * 110} y2={140 - v * 110} stroke="#e8ecf0" /><text x="8" y={144 - v * 110} fontSize="11" fill="#64748b">{v * 100}%</text></g>)}
-    <polyline points={points.map(p => `${40 + p.threshold * 490},${140 - p.coverage * 110}`).join(' ')} fill="none" stroke="#6366f1" strokeWidth="2.5" />
-    {points.filter(p => p.accuracy !== null).map(p => <circle key={p.threshold} cx={40 + p.threshold * 490} cy={140 - p.accuracy! * 110} r="3" fill="#0f766e"><title>Threshold {p.threshold.toFixed(2)}: {Math.round(p.accuracy! * 100)}% correct among {p.labeled} labeled accepted fields</title></circle>)}
-    <text x="40" y="165" fontSize="11" fill="#64748b">0 · permissive</text><text x="430" y="165" fontSize="11" fill="#64748b">1 · strict threshold</text>
+    {[0, .5, 1].map(v => <g key={v}><line x1="40" x2="530" y1={140 - v * 110} y2={140 - v * 110} stroke="#e5e5ea" /><text x="8" y={144 - v * 110} fontSize="11" fill="#6e6e73">{v * 100}%</text></g>)}
+    <polyline points={points.map(p => `${40 + p.threshold * 490},${140 - p.coverage * 110}`).join(' ')} fill="none" stroke="#0071e3" strokeWidth="2.5" />
+    {points.filter(p => p.accuracy !== null).map(p => <circle key={p.threshold} cx={40 + p.threshold * 490} cy={140 - p.accuracy! * 110} r="3" fill="#248a3d"><title>Threshold {p.threshold.toFixed(2)}: {Math.round(p.accuracy! * 100)}% correct among {p.labeled} labeled accepted fields</title></circle>)}
+    <text x="40" y="165" fontSize="11" fill="#6e6e73">0 · permissive</text><text x="430" y="165" fontSize="11" fill="#6e6e73">1 · strict threshold</text>
   </svg><p className="small muted"><span className="legend indigo" />Accepted coverage <span className="legend teal" />Accuracy among manually labeled accepted fields. Unlabeled predictions are excluded from accuracy.</p></div>;
 }

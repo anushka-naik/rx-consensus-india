@@ -1,6 +1,7 @@
-import { Fragment, type CSSProperties } from "react";
-import type { AgreementOutput, AgreementRow, BlockMeta, TranslateOutput, InferenceAttempt } from "./api";
+import { Fragment, useState, type CSSProperties } from "react";
+import type { AgreementOutput, AgreementRow, BlockMeta, OcrRegion, TranslateOutput, InferenceAttempt } from "./api";
 import { FailureNotice, InferenceNotice } from "./InferenceNotice";
+import { PageOverlay, pairsFrom } from "./PageOverlay";
 import { blockCopy, sourceLabel } from "./blockCopy";
 import type { GraphState } from "./PipelineGraph";
 import { agreementColors, colors, fonts, shadow } from "./theme";
@@ -28,7 +29,7 @@ export function OutputPanel({ block, blocks, graphState, onClose }: Props) {
         right: 0,
         top: 0,
         bottom: 0,
-        width: block.kind === "agree" ? 860 : 460,
+        width: block.kind === "agree" ? 860 : block.kind === "ocr" ? 620 : 460,
         maxWidth: "100%",
         background: colors.surface,
         borderLeft: `1px solid ${colors.border}`,
@@ -86,6 +87,23 @@ export function OutputPanel({ block, blocks, graphState, onClose }: Props) {
           <>
             <SectionHeading>Recognized text</SectionHeading>
             <pre style={codeFrameStyle}>{String(output.text || "No text was detected.")}</pre>
+            {Array.isArray(output.regions) && (
+              <>
+                <div style={{ marginTop: 22 }}><SectionHeading>Lines on the page</SectionHeading></div>
+                <PageOverlay
+                  image={(graphState.output["condition"] as { conditioned_image_png_base64?: string } | undefined)?.conditioned_image_png_base64 ?? null}
+                  regions={output.regions as OcrRegion[]}
+                  dimensions={output.dimensions as [number, number] | undefined}
+                  rows={(graphState.output["agreement"] as AgreementOutput | undefined)?.rows ?? null}
+                  pairs={blocks
+                    .filter((b) => b.kind === "translate")
+                    .flatMap((b) => {
+                      const t = graphState.output[b.id] as TranslateOutput | undefined;
+                      return t ? pairsFrom(t.original_fields, t.fields) : [];
+                    })}
+                />
+              </>
+            )}
           </>
         )}
 
@@ -227,15 +245,72 @@ const VERDICT_TEXT: Record<AgreementRow["level"], string> = {
   conflict: "Conflict",
 };
 
+const CAUSE_COLORS: Record<string, string> = {
+  translation_changed: "#5e5ce6",
+  unrecognized_drug: "#c93400",
+  missed_by_readers: "#0071e3",
+  numbers_differ: "#af52de",
+  script_differs: "#30b0c7",
+  spelling_differs: "#86868b",
+  different_reading: "#d70015",
+};
+
+function CauseBreakdown({
+  summary, active, onSelect, rows,
+}: {
+  summary: Record<string, number>;
+  active: string | null;
+  onSelect: (cause: string | null) => void;
+  rows: AgreementRow[];
+}) {
+  const disagreeing = rows.filter((r) => r.level !== "agree").length;
+  const activeRow = rows.find((r) => r.diagnosis?.cause === active);
+  return (
+    <div style={{ margin: "0 0 20px", padding: "14px 16px", background: colors.surfaceRaised, borderRadius: 12 }}>
+      <p style={{ margin: "0 0 10px", fontSize: 13.5, fontWeight: 600 }}>
+        Why {disagreeing} {disagreeing === 1 ? "field disagrees" : "fields disagree"}
+      </p>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+        <button onClick={() => onSelect(null)} style={causeChip(active === null, colors.text)}>All</button>
+        {Object.entries(summary).map(([cause, count]) => (
+          <button key={cause} onClick={() => onSelect(cause)} style={causeChip(active === cause, CAUSE_COLORS[cause] ?? colors.text)}>
+            {rows.find((r) => r.diagnosis?.cause === cause)?.diagnosis?.label ?? cause} · {count}
+          </button>
+        ))}
+      </div>
+      {active && activeRow?.diagnosis && (
+        <p style={{ margin: "10px 0 0", fontSize: 12.5, color: colors.textMuted, lineHeight: 1.5 }}>
+          {activeRow.diagnosis.explanation}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function causeChip(on: boolean, color: string): CSSProperties {
+  return {
+    fontSize: 12.5,
+    fontWeight: 600,
+    color: on ? "#ffffff" : color,
+    background: on ? color : colors.surface,
+    border: `0.5px solid ${on ? color : colors.borderStrong}`,
+    borderRadius: 999,
+    padding: "5px 12px",
+    cursor: "pointer",
+  };
+}
+
 function AgreementTable({ output, blocks }: { output: AgreementOutput; blocks: BlockMeta[] }) {
   const excluded = Object.entries(output.excluded);
   const anyTranslated = Object.values(output.translated ?? {}).some(Boolean);
   const sourceName = (id: string) =>
     sourceLabel(id, blocks);
+  const [cause, setCause] = useState<string | null>(null);
+  const visibleRows = output.rows.filter((r) => cause === null || r.diagnosis?.cause === cause);
 
   // Group rows by section, keeping the backend's order.
   const groups: { section: string; rows: { row: AgreementRow; name: FieldName }[] }[] = [];
-  for (const row of output.rows) {
+  for (const row of visibleRows) {
     const name = humanizeField(row.field);
     const last = groups[groups.length - 1];
     if (last && last.section === name.section) last.rows.push({ row, name });
@@ -259,6 +334,9 @@ function AgreementTable({ output, blocks }: { output: AgreementOutput; blocks: B
         </p>
       )}
 
+      {Object.keys(output.diagnosis_summary ?? {}).length > 0 && (
+        <CauseBreakdown summary={output.diagnosis_summary ?? {}} active={cause} onSelect={setCause} rows={output.rows} />
+      )}
       {output.rows.length > 0 && (
         <figure style={{ margin: 0 }}>
           <figcaption style={{ fontSize: 13.5, lineHeight: 1.5, marginBottom: 10 }}>
@@ -394,6 +472,14 @@ function AgreementTableRow({
         <span style={{ color: colors.textMuted, marginLeft: 6 }}>
           {row.support}/{row.n}
         </span>
+        {row.level !== "agree" && row.diagnosis && (
+          <div
+            title={row.diagnosis.detail || row.diagnosis.explanation}
+            style={{ fontSize: 11.5, color: CAUSE_COLORS[row.diagnosis.cause] ?? colors.textMuted, marginTop: 2, whiteSpace: "normal" }}
+          >
+            {row.diagnosis.label}
+          </div>
+        )}
       </td>
       <td style={{ ...tdStyle, textAlign: "right", color: colors.textMuted }}>{row.entropy.toFixed(2)}</td>
     </tr>

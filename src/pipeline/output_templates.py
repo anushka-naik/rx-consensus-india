@@ -68,3 +68,21 @@ def validation_error(fields, schema: dict) -> str | None:
 def output_cache_key(structured: bool, template: dict | None) -> str:
     config = {"version": 3, "structured": structured, "template": template if structured else None}
     return hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def conform_to_template(value, example):
+    """Without grammar-constrained decoding the model may drop keys, add extras
+    or return numbers where the template asks for text. Conform the output to the
+    template: missing facts become null or [], extra keys go, numbers become text."""
+    if isinstance(example, dict):
+        value = value if isinstance(value, dict) else {}
+        return {k: conform_to_template(value.get(k), ex) for k, ex in example.items()}
+    if isinstance(example, list):
+        if not isinstance(value, list):
+            return []
+        return [conform_to_template(v, example[0]) for v in value if v is not None]
+    if value is None or isinstance(value, bool):
+        return value
+    if (example is None or isinstance(example, str)) and isinstance(value, (int, float)):
+        return str(value)
+    return value

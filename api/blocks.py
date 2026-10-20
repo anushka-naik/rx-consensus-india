@@ -23,10 +23,13 @@ import cv2
 
 from pipeline.agreement import compare_extractions, compare_template_extractions
 from pipeline.conditioning import condition_image
+from pipeline.conflict_diagnosis import diagnose, summarize
 from pipeline.extraction_medgemma import extract_fields, read_plain_text
 from pipeline.drug_lexicon import apply_lexicon
 from pipeline.ocr_baseline import run_ocr
 from pipeline.ocr_indic_easyocr import run_indic_ocr
+from pipeline.ocr_paddle import run_paddle_ocr
+from pipeline.ocr_surya import run_surya_ocr
 from pipeline.output_templates import DEFAULT_TEMPLATE
 from pipeline.photo_readers import PHOTO_READERS, PhotoReader
 from pipeline.translation_medgemma import translate_fields
@@ -70,6 +73,9 @@ def _make_ocr_run(engine: Callable) -> Callable[[dict], dict]:
                  "text": text, "confidence": float(confidence)}
                 for bbox, text, confidence in result["raw"]
             ]
+            output["dimensions"] = list(inputs["conditioned"].shape[:2])
+        elif "regions" in result:
+            output["regions"] = result["regions"]
             output["dimensions"] = list(inputs["conditioned"].shape[:2])
         return output
 
@@ -125,6 +131,14 @@ TEXT_SOURCES = (
         "extract_medgemma_text_easyocr", "translate_text_easyocr", "Devanagari OCR", "medgemma",
         "MedGemma from EasyOCR Hindi text", "ocr_easyocr_hindi",
     ),
+    ExtractionSource(
+        "extract_medgemma_text_paddle", "translate_text_paddle", "PaddleOCR", "medgemma",
+        "MedGemma from PaddleOCR Devanagari text", "ocr_paddle_devanagari",
+    ),
+    ExtractionSource(
+        "extract_medgemma_text_surya", "translate_text_surya", "Surya", "medgemma",
+        "MedGemma from Surya Devanagari text", "ocr_surya_devanagari",
+    ),
 )
 PHOTO_SOURCES = tuple(
     ExtractionSource(
@@ -147,6 +161,10 @@ def _agreement(inputs: dict, compare: Callable[[dict], dict]) -> dict:
     before = compare({src: out.get("original_fields") for src, out in by_extractor.items()})
     result["before_translation"] = before["summary"]
     result["translated"] = {src: bool(out.get("translated")) for src, out in by_extractor.items()}
+    before_rows = {row["field"]: row for row in before["rows"]}
+    for row in result["rows"]:
+        row["diagnosis"] = diagnose(row, before_rows.get(row["field"]))
+    result["diagnosis_summary"] = summarize(result["rows"])
     return result
 
 
@@ -209,6 +227,22 @@ def _build_blocks() -> dict[str, Block]:
                 depends_on=("condition",),
                 slot="ocr",
                 run=_make_ocr_run(run_indic_ocr),
+            ),
+            Block(
+                id="ocr_paddle_devanagari",
+                kind="ocr",
+                label="PaddleOCR Devanagari",
+                depends_on=("condition",),
+                slot="ocr",
+                run=_make_ocr_run(run_paddle_ocr),
+            ),
+            Block(
+                id="ocr_surya_devanagari",
+                kind="ocr",
+                label="Surya OCR (Hindi + English)",
+                depends_on=("condition",),
+                slot="ocr",
+                run=_make_ocr_run(run_surya_ocr),
             ),
             *text_extract,
             *photo_extract,

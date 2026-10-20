@@ -28,3 +28,33 @@ def test_glossary_normalizes_units_and_frequencies():
     assert normalize_clinical_terms("दिन में 2 बार (खाने के बाद)") == "twice a day (after meals)"
     assert normalize_clinical_terms("टेलमिसार्टन 40 मि.ग्र.") == "टेलमिसार्टन 40 mg"
     assert normalize_clinical_terms("500 मिग्रा") == "500 mg"
+
+
+def test_formatting_only_differences_are_not_conflicts():
+    from pipeline.agreement import _same
+    assert _same("150/95 mmHg", "150 95 mmHg")
+    assert _same("Seasonal Allergy", "(Seasonal Allergy)")
+    assert _same("Seema Yadav", "Seema  Yadav.")
+    assert _same("मेटफॉर्मिन", "मेटफॉर्मिन‌")
+    assert _same("88/min", "88 /min")
+
+
+def test_same_allergy_written_three_ways_is_one_row():
+    from pipeline.agreement import compare_extractions
+    result = compare_extractions({
+        "a": {"allergies": ["Penicillin"]},
+        "b": {"allergies": ["Penicillin allergy"]},
+        "c": {"allergies": ["Allergy to penicillin"]},
+    })
+    rows = [r for r in result["rows"] if r["field"].startswith("allergies")]
+    assert len(rows) == 1
+    assert rows[0]["level"] == "agree"
+
+
+def test_different_content_is_still_a_conflict():
+    from pipeline.agreement import compare_extractions
+    result = compare_extractions({
+        "a": {"patient": {"age": "42"}},
+        "b": {"patient": {"age": "52"}},
+    })
+    assert any(r["level"] == "conflict" for r in result["rows"])

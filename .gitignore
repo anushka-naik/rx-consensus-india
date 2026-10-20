@@ -5,3 +5,6 @@ samples/conditioned/
 samples/placeholder_smoke_test.png
 .DS_Store
 samples/.cache/
+
+.surya-env/
+data/raw/

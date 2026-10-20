@@ -6,7 +6,8 @@ import { OutputPanel } from './OutputPanel';
 import { ExperimentLab } from './ExperimentLab';
 import { ReviewWorkspace } from './ReviewWorkspace';
 import { ExperimentResults } from './ExperimentResults';
-import { OutputSettings, parseTemplate } from './OutputSettings';
+import { OutputSettings } from './OutputSettings';
+import { countTemplateFields, parseTemplate, type OutputField } from './outputFields';
 import { RunOutputs } from './RunOutputs';
 import { SegmentationWorkspace } from './SegmentationWorkspace';
 import { DemoGuide, type DemoStep } from './DemoGuide';
@@ -38,6 +39,7 @@ export default function App() {
   const [useCache, setUseCache] = useState(true);
   const [structured, setStructured] = useState(true);
   const [templateText, setTemplateText] = useState('');
+  const [outputFieldDefinitions, setOutputFieldDefinitions] = useState<OutputField[] | null>(null);
   const [outputPresets, setOutputPresets] = useState<OutputPreset[]>([]);
   let templateError: string | null = null;
   let parsedTemplate: Record<string, unknown> | null = null;
@@ -48,6 +50,9 @@ export default function App() {
   const [running, setRunning] = useState(false);
   const [selectedBlock, setSelectedBlock] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>('pipeline');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => window.innerWidth < 1000);
+  const [outputSettingsOpen, setOutputSettingsOpen] = useState(false);
+  const outputSettingsTrigger = useRef<HTMLButtonElement>(null);
   const [settings, setSettings] = useState<Perturbation>(CLEAN);
   const [source, setSource] = useState<string | null>(null);
   const [experiments, setExperiments] = useState<Experiment[]>([]);
@@ -197,23 +202,38 @@ export default function App() {
       say: 'An alternative path: read line by line, verify each line, then extract only from reviewed text.' },
   ];
   const completedSteps = Object.values((retryRunning ? retryGraph : graph)?.status ?? {}).filter(s => s === 'done').length;
-  return <div className="app-shell">
-    <header className="app-header">
-      <div className="brand"><span className="brand-mark" aria-hidden>✳</span><div><span className="eyebrow">SPEC / Clinical document research</span><h1>Extraction lab<span className="research-tag">Experimental</span></h1></div></div>
-      <div className="header-controls">
-        {samples.length > 0 && <label className="page-picker" data-demo="page">Page<select disabled={busy} value={file ? '' : sample ?? ''} onChange={e => { mark('page'); setSample(e.target.value || null); setFile(null); }}>{file && <option value="">{file.name}</option>}{samples.map(s => <option key={s.name} value={s.name}>{s.name}{s.cached_blocks === s.total_blocks ? ' · default template saved' : ''}</option>)}</select></label>}
-        <label className={`upload-button ${busy ? 'disabled' : ''}`}><input disabled={busy} type="file" accept="image/png,image/jpeg" onChange={e => setFile(e.target.files?.[0] ?? null)} />{file ? file.name : 'Upload photo'}</label>
-        <label className="cache-toggle"><input type="checkbox" checked={useCache} disabled={busy} onChange={e => setUseCache(e.target.checked)} />Use saved results</label>
-        <button className={`demo-toggle ${demo ? 'on' : ''}`} aria-pressed={demo} onClick={() => setDemo(d => !d)} title="Step-by-step labels for presenting this demo">{demo ? 'Guided demo · on' : 'Guided demo'}</button>
-        <button className="primary" data-demo="run" onClick={() => run()} disabled={busy || !source || !blocks.length || Boolean(templateError)}>{running ? 'Running…' : 'Run pipeline →'}</button>
+  const workspaces = [
+    ['pipeline', 'Pipeline', '01', '⌘'], ['lab', 'Stress test', '02', '◈'],
+    ['review', 'Evidence & review', '03', '◎'], ['results', 'Experiments', '04', '▤'],
+    ['segments', 'Line reading', '05', '☷'],
+  ] as const;
+  const workspaceTitle = workspaces.find(([id]) => id === tab)?.[1];
+  return <div className={`app-shell desktop-workspace ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
+    <aside className="app-sidebar" aria-label="Workspace sidebar">
+      <div className="sidebar-brand"><span className="brand-mark" aria-hidden>✳</span><div className="sidebar-label"><span className="eyebrow">SPEC</span><strong>Extraction lab</strong></div><button className="icon-button sidebar-collapse" aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} aria-expanded={!sidebarCollapsed} onClick={() => setSidebarCollapsed(value => !value)}>{sidebarCollapsed ? '›' : '‹'}</button></div>
+      <nav className="sidebar-nav" aria-label="Research workspace">
+        {workspaces.map(([id, label, number, icon]) => <button key={id} data-demo={`tab-${id}`} title={label} className={tab === id ? 'active' : ''} aria-label={label} aria-current={tab === id ? 'page' : undefined} onClick={() => { mark(`tab-${id}`); setTab(id); setSelectedBlock(null); if (window.innerWidth < 760) setSidebarCollapsed(true); }}><span className="nav-symbol" aria-hidden>{icon}</span><span className="sidebar-label">{label}</span>{id === 'results' && experiments.length > 0 && <b className="count sidebar-label">{experiments.length}</b>}<span className="nav-number sidebar-label">{number}</span></button>)}
+      </nav>
+      <div className="sidebar-document">
+        {sidebarCollapsed ? <button className="sidebar-page-shortcut" title="Choose a page" aria-label="Choose a page" onClick={() => setSidebarCollapsed(false)}>▧</button> : <>
+          <span className="eyebrow">Document</span>
+          {samples.length > 0 && <label className="page-picker" data-demo="page">Page<select disabled={busy} title={file?.name ?? sample ?? 'Choose a page'} value={file ? '' : sample ?? ''} onChange={event => { mark('page'); setSample(event.target.value || null); setFile(null); }}>{file && <option value="">{file.name}</option>}{samples.map(item => <option key={item.name} value={item.name}>{item.name}{item.cached_blocks === item.total_blocks ? ' · saved' : ''}</option>)}</select></label>}
+          <label className={`upload-button ${busy ? 'disabled' : ''}`} title={file?.name ?? 'Upload photo'}><input disabled={busy} type="file" accept="image/png,image/jpeg" onChange={event => { setFile(event.target.files?.[0] ?? null); mark('page'); }} />↑ {file ? 'Replace photo' : 'Upload photo'}</label>
+          <label className="cache-toggle"><input type="checkbox" checked={useCache} disabled={busy} onChange={event => setUseCache(event.target.checked)} />Use saved results</label>
+          <button className="sidebar-input-state" onClick={() => setTab('lab')}>{isDegraded(settings) ? '◈ Modified input' : '○ Clean input'} <span>↗</span></button>
+        </>}
       </div>
-    </header>
-    <div className="research-context"><span className="live-dot" /><span>docTR + EasyOCR + multiple photo readers</span><span className="context-divider" /><span>Model comparison · agreement is a hypothesis to test</span><span className="context-right">{(running || retryRunning) && <button className="stop-waiting" onClick={stopWaiting}>Stop waiting</button>}{segmentationBusy ? 'Reading line experiment…' : busy ? `${completedSteps} steps completed` : active ? `Last run · ${active.seconds.toFixed(1)}s` : 'Ready for a baseline'}</span></div>
-    {blocks.length > 0 && <OutputSettings enabled={structured} onEnabled={setStructured} text={templateText} onText={setTemplateText} presets={outputPresets} busy={busy} error={templateError} />}
-    <nav className="tab-bar" aria-label="Research workspace">
-      {([['pipeline', 'Pipeline', '01'], ['lab', 'Stress test', '02'], ['review', 'Evidence & review', '03'], ['results', 'Experiments', '04'], ['segments', 'Line reading', '05']] as const).map(([id, label, number]) => <button key={id} data-demo={`tab-${id}`} className={tab === id ? 'active' : ''} aria-current={tab === id ? 'page' : undefined} onClick={() => { mark(`tab-${id}`); setTab(id); setSelectedBlock(null); }}><span>{number}</span>{label}{id === 'results' && experiments.length > 0 && <b className="count">{experiments.length}</b>}</button>)}
-      <button className="variation-badge" onClick={() => setTab('lab')}>{isDegraded(settings) ? 'Modified input' : 'Clean input'} ↗</button>
-    </nav>
+      <div className="sidebar-footer"><button className={`demo-toggle ${demo ? 'on' : ''}`} aria-label="Guided demo" aria-pressed={demo} onClick={() => { setSidebarCollapsed(false); setDemo(value => !value); }} title="Guided demo"><span aria-hidden>▷</span><span className="sidebar-label">Guided demo{demo ? ' · on' : ''}</span></button><p className="sidebar-label small muted">Experimental workspace<br />Agreement needs verification.</p></div>
+    </aside>
+    <div className="app-main">
+      <header className="workspace-runbar">
+        <div className="workspace-identity"><h1>{workspaceTitle}</h1><span title={file?.name ?? sample ?? 'Choose a document'}>{file?.name ?? sample ?? 'Choose a document'}</span></div>
+        <div className="workspace-run-actions"><span className="run-status"><span className="live-dot" />{segmentationBusy ? 'Reading lines…' : busy ? `${completedSteps} completed` : active ? `${active.seconds.toFixed(1)}s last run` : 'Ready'}</span>
+          {(running || retryRunning) && <button className="stop-waiting" onClick={stopWaiting}>Stop waiting</button>}
+          <button ref={outputSettingsTrigger} className={`output-settings-trigger ${templateError ? 'has-error' : ''}`} onClick={() => setOutputSettingsOpen(true)} disabled={busy || !blocks.length} aria-haspopup="dialog"><span aria-hidden>⚙</span><span>{templateError ? 'Fix output fields' : structured ? `Output · ${countTemplateFields(parsedTemplate ?? {})} fields` : 'Output · Plain text'}</span></button>
+          <button className="primary" data-demo="run" onClick={() => run()} disabled={busy || !source || !blocks.length || Boolean(templateError)}>{running ? 'Running…' : 'Run pipeline →'}</button>
+        </div>
+      </header>
     {error && <div className="error-banner" role="alert"><span>{error}</span><button onClick={() => setError(null)}>Dismiss</button></div>}
     {!blocks.length ? <main className="empty-state"><h2>{error ? 'Pipeline unavailable' : 'Connecting to the pipeline…'}</h2><p className="muted">Start the API on port 8000 and reload to connect.</p><button onClick={() => window.location.reload()}>Reload</button></main> : <>
       {tab === 'pipeline' && <main className="pipeline-view"><div className="pipeline-toolbar"><div><h2>One page, multiple readings.</h2><p className="muted">Toggle branches, inspect outputs, then test how agreement behaves under stress.</p></div><div className="preset-row" data-demo="presets"><button disabled={busy} onClick={useOcrBranches}>OCR only · Latin + Hindi</button><button disabled={busy} onClick={() => preset(false)}>Latin + vision</button><button disabled={busy} onClick={() => preset(true)}>All reading paths</button><button disabled={!agreement} onClick={() => setTab('review')}>Inspect field evidence →</button></div></div><PhotoReaderPicker blocks={blocks} enabledBlocks={enabled} onSetEnabled={setBlocksEnabled} busy={busy} /><div className="graph-canvas" data-demo="graph"><PipelineGraph blocks={visibleBlocks} enabledBlocks={enabled} onToggle={toggle} graphState={graph} onNodeClick={id => { mark('inspect'); setSelectedBlock(id); }} /></div><div className="pipeline-footer"><span>{enabled.size} blocks enabled · {completedSteps} completed</span><span>Review labels and crop retries are recorded in Experiments.</span></div></main>}
@@ -222,7 +242,9 @@ export default function App() {
       <main className="workspace-content" style={{ display: tab === 'segments' ? undefined : 'none' }}><SegmentationWorkspace source={source} sourceName={file?.name ?? sample ?? 'Page'} settings={settings} structured={structured} template={parsedTemplate} templateError={templateError} busy={busy} onBusy={value => { if (value) mark('lines'); setSegmentationBusy(value); }} /></main>
       {tab === 'results' && <main className="workspace-content" data-demo="results"><ExperimentResults experiments={experiments} active={active} /></main>}
     </>}
-    {demo && blocks.length > 0 && <DemoGuide steps={demoSteps} tab={tab} onClose={() => setDemo(false)} />}
+    </div>
+    {outputSettingsOpen && <OutputSettings enabled={structured} text={templateText} presets={outputPresets} busy={busy} initialFields={outputFieldDefinitions} onSave={(enabled, text, fields) => { setStructured(enabled); setTemplateText(text); setOutputFieldDefinitions(fields); }} onClose={() => { setOutputSettingsOpen(false); requestAnimationFrame(() => outputSettingsTrigger.current?.focus()); }} />}
+    {demo && !outputSettingsOpen && blocks.length > 0 && <DemoGuide steps={demoSteps} tab={tab} onClose={() => setDemo(false)} />}
     <OutputPanel block={blocks.find(b => b.id === selectedBlock) ?? null} blocks={blocks} graphState={graph} onClose={() => setSelectedBlock(null)} />
   </div>;
 }

@@ -8,6 +8,7 @@ import { ExperimentResults } from './ExperimentResults';
 import { OutputSettings, parseTemplate } from './OutputSettings';
 import { RunOutputs } from './RunOutputs';
 import { SegmentationWorkspace } from './SegmentationWorkspace';
+import { DemoGuide, type DemoStep } from './DemoGuide';
 import { CLEAN, agreementFrom, isDegraded, transformImage, type Experiment, type Perturbation, type Region, type Review } from './experiments';
 
 const EMPTY: GraphState = { status: {}, output: {}, error: {}, cached: {} };
@@ -57,6 +58,12 @@ export default function App() {
   const stream = useRef<EventSource | null>(null);
   const retryStream = useRef<EventSource | null>(null);
   const [segmentationBusy, setSegmentationBusy] = useState(false);
+  const [demo, setDemo] = useState(() => {
+    if (new URLSearchParams(window.location.search).has('demo')) return true;
+    try { return localStorage.getItem('demo-guide') === 'on'; } catch { return false; }
+  });
+  const [demoMarks, setDemoMarks] = useState<Set<string>>(new Set());
+  const mark = (key: string) => setDemoMarks(prev => prev.has(key) ? prev : new Set(prev).add(key));
   const busy = running || retryRunning || segmentationBusy;
   const active = experiments.find(e => e.id === activeId);
   const agreement = agreementFrom(graph);
@@ -69,6 +76,7 @@ export default function App() {
     }).catch(e => setError(String(e)));
     return () => { stream.current?.close(); retryStream.current?.close(); };
   }, []);
+  useEffect(() => { try { localStorage.setItem('demo-guide', demo ? 'on' : 'off'); } catch { /* storage unavailable */ } }, [demo]);
   useEffect(() => {
     if (busy) return;
     fetchSamples().then(fetched => { setSamples(fetched); setSample(prev => fetched.some(s => s.name === prev) ? prev : fetched[0]?.name ?? null); }).catch(() => setSamples([]));
@@ -84,6 +92,7 @@ export default function App() {
     setEnabled(prev => { const next = new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next; });
   }
   function preset(all: boolean) {
+    mark('preset');
     setEnabled(new Set(blocks.filter(b => all || !['ocr_easyocr_hindi', 'extract_medgemma_text_easyocr', 'translate_text_easyocr'].includes(b.id)).map(b => b.id)));
   }
   async function execute(input: RunInput, p: Perturbation, outputConfig: OutputConfig, retry?: { parent: string; field: string; region: Region }) {
@@ -145,6 +154,7 @@ export default function App() {
   }
   function useOcrBranches() {
     if (busy) return;
+    mark('preset');
     setEnabled(new Set(['condition', 'ocr_doctr', 'ocr_easyocr_hindi']));
     setStructured(false);
     setTab('pipeline');
@@ -154,31 +164,60 @@ export default function App() {
     setRunning(false); setRetryRunning(false);
     setError('Stopped watching this run. Backend work may finish in the background; the interrupted run is excluded from experiment statistics.');
   }
+  const fullRuns = experiments.filter(e => !e.retryOf);
+  const demoSteps: DemoStep[] = [
+    { id: 'page', target: 'page', title: 'Pick a page', done: demoMarks.has('page') || Boolean(file),
+      doThis: 'Choose a sample from the Page dropdown, or upload a photo of a prescription.',
+      say: 'This is a photographed handwritten clinical record. The goal is to turn it into structured fields.' },
+    { id: 'preset', tab: 'pipeline', target: 'presets', title: 'Choose reading paths', done: demoMarks.has('preset'),
+      doThis: 'Click "All three paths" to enable docTR, EasyOCR Hindi and direct vision.',
+      say: 'Each path reads the page independently. Comparing them tells us where the reading is uncertain.' },
+    { id: 'run', tab: 'pipeline', target: 'run', title: 'Run the pipeline', done: fullRuns.length > 0,
+      doThis: running ? 'Running. Watch the blocks light up as each stage finishes (cached pages take seconds).' : 'Click "Run pipeline →". Keep "Use saved results" on for a fast, cached replay.',
+      say: 'The image is conditioned, then OCR and MedGemma extract fields, translate, and vote on agreement.' },
+    { id: 'inspect', tab: 'pipeline', target: 'graph', title: 'Inspect a block', done: demoMarks.has('inspect'),
+      doThis: 'Click any block in the graph (try "Field agreement") to open its raw output.',
+      say: 'Every intermediate result is inspectable. Nothing is a black box.' },
+    { id: 'stress', tab: 'lab', target: 'stress', title: 'Stress-test the photo', done: fullRuns.some(e => isDegraded(e.settings)),
+      doThis: 'Click "Phone photo" (or drag the sliders), then "Run this variation →".',
+      say: 'Real photos are blurry and shadowed. We degrade the image on purpose and measure what breaks.' },
+    { id: 'review', tab: 'review', target: 'review', title: 'Review a field', done: experiments.some(e => e.reviewEvents.length > 0),
+      doThis: 'Pick a field on the left, compare the votes, then mark it correct, wrong, or save a correction.',
+      say: 'Low-agreement fields go to a human. Drag on the page to re-read just that crop at 2×.' },
+    { id: 'results', tab: 'results', target: 'results', title: 'Compare experiments', done: demoMarks.has('tab-results'),
+      doThis: 'Scroll through the run history, agreement, and the acceptance/coverage curve.',
+      say: 'This is how we measure the trade-off between automating fields and sending them to review.' },
+    { id: 'lines', tab: 'segments', target: 'lines', title: 'Line-by-line reading', done: demoMarks.has('lines'), optional: true,
+      doThis: 'Click "Detect & read lines" to segment the page and recognise each line separately.',
+      say: 'An alternative path: read line by line, verify each line, then extract only from reviewed text.' },
+  ];
   const completedSteps = Object.values((retryRunning ? retryGraph : graph)?.status ?? {}).filter(s => s === 'done').length;
   return <div className="app-shell">
     <header className="app-header">
       <div className="brand"><span className="brand-mark" aria-hidden>✳</span><div><span className="eyebrow">SPEC / Clinical document research</span><h1>Extraction lab<span className="research-tag">Experimental</span></h1></div></div>
       <div className="header-controls">
-        {samples.length > 0 && <label className="page-picker">Page<select disabled={busy} value={file ? '' : sample ?? ''} onChange={e => { setSample(e.target.value || null); setFile(null); }}>{file && <option value="">{file.name}</option>}{samples.map(s => <option key={s.name} value={s.name}>{s.name}{s.cached_blocks === s.total_blocks ? ' · default template saved' : ''}</option>)}</select></label>}
+        {samples.length > 0 && <label className="page-picker" data-demo="page">Page<select disabled={busy} value={file ? '' : sample ?? ''} onChange={e => { mark('page'); setSample(e.target.value || null); setFile(null); }}>{file && <option value="">{file.name}</option>}{samples.map(s => <option key={s.name} value={s.name}>{s.name}{s.cached_blocks === s.total_blocks ? ' · default template saved' : ''}</option>)}</select></label>}
         <label className={`upload-button ${busy ? 'disabled' : ''}`}><input disabled={busy} type="file" accept="image/png,image/jpeg" onChange={e => setFile(e.target.files?.[0] ?? null)} />{file ? file.name : 'Upload photo'}</label>
         <label className="cache-toggle"><input type="checkbox" checked={useCache} disabled={busy} onChange={e => setUseCache(e.target.checked)} />Use saved results</label>
-        <button className="primary" onClick={() => run()} disabled={busy || !source || !blocks.length || Boolean(templateError)}>{running ? 'Running…' : 'Run pipeline →'}</button>
+        <button className={`demo-toggle ${demo ? 'on' : ''}`} aria-pressed={demo} onClick={() => setDemo(d => !d)} title="Step-by-step labels for presenting this demo">{demo ? 'Guided demo · on' : 'Guided demo'}</button>
+        <button className="primary" data-demo="run" onClick={() => run()} disabled={busy || !source || !blocks.length || Boolean(templateError)}>{running ? 'Running…' : 'Run pipeline →'}</button>
       </div>
     </header>
     <div className="research-context"><span className="live-dot" /><span>docTR + EasyOCR + direct vision</span><span className="context-divider" /><span>Shared MedGemma extractor · agreement is a hypothesis to test</span><span className="context-right">{(running || retryRunning) && <button className="stop-waiting" onClick={stopWaiting}>Stop waiting</button>}{segmentationBusy ? 'Reading line experiment…' : busy ? `${completedSteps} steps completed` : active ? `Last run · ${active.seconds.toFixed(1)}s` : 'Ready for a baseline'}</span></div>
     {blocks.length > 0 && <OutputSettings enabled={structured} onEnabled={setStructured} text={templateText} onText={setTemplateText} presets={outputPresets} busy={busy} error={templateError} />}
     <nav className="tab-bar" aria-label="Research workspace">
-      {([['pipeline', 'Pipeline', '01'], ['lab', 'Stress test', '02'], ['review', 'Evidence & review', '03'], ['results', 'Experiments', '04'], ['segments', 'Line reading', '05']] as const).map(([id, label, number]) => <button key={id} className={tab === id ? 'active' : ''} aria-current={tab === id ? 'page' : undefined} onClick={() => { setTab(id); setSelectedBlock(null); }}><span>{number}</span>{label}{id === 'results' && experiments.length > 0 && <b className="count">{experiments.length}</b>}</button>)}
+      {([['pipeline', 'Pipeline', '01'], ['lab', 'Stress test', '02'], ['review', 'Evidence & review', '03'], ['results', 'Experiments', '04'], ['segments', 'Line reading', '05']] as const).map(([id, label, number]) => <button key={id} data-demo={`tab-${id}`} className={tab === id ? 'active' : ''} aria-current={tab === id ? 'page' : undefined} onClick={() => { mark(`tab-${id}`); setTab(id); setSelectedBlock(null); }}><span>{number}</span>{label}{id === 'results' && experiments.length > 0 && <b className="count">{experiments.length}</b>}</button>)}
       <button className="variation-badge" onClick={() => setTab('lab')}>{isDegraded(settings) ? 'Modified input' : 'Clean input'} ↗</button>
     </nav>
     {error && <div className="error-banner" role="alert"><span>{error}</span><button onClick={() => setError(null)}>Dismiss</button></div>}
     {!blocks.length ? <main className="empty-state"><h2>{error ? 'Pipeline unavailable' : 'Connecting to the pipeline…'}</h2><p className="muted">Start the API on port 8000 and reload to connect.</p><button onClick={() => window.location.reload()}>Reload</button></main> : <>
-      {tab === 'pipeline' && <main className="pipeline-view"><div className="pipeline-toolbar"><div><h2>One page, multiple readings.</h2><p className="muted">Toggle branches, inspect outputs, then test how agreement behaves under stress.</p></div><div className="preset-row"><button disabled={busy} onClick={useOcrBranches}>OCR only · Latin + Hindi</button><button disabled={busy} onClick={() => preset(false)}>Latin + vision</button><button disabled={busy} onClick={() => preset(true)}>All three paths</button><button disabled={!agreement} onClick={() => setTab('review')}>Inspect field evidence →</button></div></div><div className="graph-canvas"><PipelineGraph blocks={visibleBlocks} enabledBlocks={enabled} onToggle={toggle} graphState={graph} onNodeClick={setSelectedBlock} /></div><div className="pipeline-footer"><span>{enabled.size} blocks enabled · {completedSteps} completed</span><span>Review labels and crop retries are recorded in Experiments.</span></div></main>}
+      {tab === 'pipeline' && <main className="pipeline-view"><div className="pipeline-toolbar"><div><h2>One page, multiple readings.</h2><p className="muted">Toggle branches, inspect outputs, then test how agreement behaves under stress.</p></div><div className="preset-row" data-demo="presets"><button disabled={busy} onClick={useOcrBranches}>OCR only · Latin + Hindi</button><button disabled={busy} onClick={() => preset(false)}>Latin + vision</button><button disabled={busy} onClick={() => preset(true)}>All three paths</button><button disabled={!agreement} onClick={() => setTab('review')}>Inspect field evidence →</button></div></div><div className="graph-canvas" data-demo="graph"><PipelineGraph blocks={visibleBlocks} enabledBlocks={enabled} onToggle={toggle} graphState={graph} onNodeClick={id => { mark('inspect'); setSelectedBlock(id); }} /></div><div className="pipeline-footer"><span>{enabled.size} blocks enabled · {completedSteps} completed</span><span>Review labels and crop retries are recorded in Experiments.</span></div></main>}
       {tab === 'lab' && <main className="workspace-content"><ExperimentLab source={source} settings={settings} onChange={setSettings} running={busy} runDisabled={Boolean(templateError)} onRun={() => run()} onBaseline={() => { setSettings(CLEAN); run(CLEAN); }} results={<RunOutputs state={graph} experiment={active} blocks={blocks} running={running} onReview={() => setTab('review')} onHistory={() => setTab('results')} onUseOcr={useOcrBranches} onBaseline={isDegraded(settings) && source && !templateError ? () => { setSettings(CLEAN); run(CLEAN); } : undefined} />} /></main>}
       {tab === 'review' && <main className="workspace-content">{active?.outputConfig?.structured === false ? <div className="lab-card empty-state"><h2>This run produced plain text.</h2><p>Field agreement and field review are available for structured JSON runs.</p><button onClick={() => setTab('lab')}>View plain text results →</button></div> : <ReviewWorkspace state={graph} experiment={active} threshold={threshold} onThreshold={setThreshold} onReview={review} onRetry={retry} retryState={retryGraph} retryRunning={retryRunning} retryField={retryField} />}</main>}
-      <main className="workspace-content" style={{ display: tab === 'segments' ? undefined : 'none' }}><SegmentationWorkspace source={source} sourceName={file?.name ?? sample ?? 'Page'} settings={settings} structured={structured} template={parsedTemplate} templateError={templateError} busy={busy} onBusy={setSegmentationBusy} /></main>
-      {tab === 'results' && <main className="workspace-content"><ExperimentResults experiments={experiments} active={active} /></main>}
+      <main className="workspace-content" style={{ display: tab === 'segments' ? undefined : 'none' }}><SegmentationWorkspace source={source} sourceName={file?.name ?? sample ?? 'Page'} settings={settings} structured={structured} template={parsedTemplate} templateError={templateError} busy={busy} onBusy={value => { if (value) mark('lines'); setSegmentationBusy(value); }} /></main>
+      {tab === 'results' && <main className="workspace-content" data-demo="results"><ExperimentResults experiments={experiments} active={active} /></main>}
     </>}
+    {demo && blocks.length > 0 && <DemoGuide steps={demoSteps} tab={tab} onClose={() => setDemo(false)} />}
     <OutputPanel block={blocks.find(b => b.id === selectedBlock) ?? null} blocks={blocks} graphState={graph} onClose={() => setSelectedBlock(null)} />
   </div>;
 }

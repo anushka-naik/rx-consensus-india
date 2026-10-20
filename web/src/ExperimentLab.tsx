@@ -29,7 +29,7 @@ export function ExperimentLab({ source, settings, onChange, running, onRun, onBa
     return () => { active = false; clearTimeout(timer); if (url) URL.revokeObjectURL(url); };
   }, [source, settings]);
   return <><div className="lab-layout">
-    <section className="lab-card controls-card">
+    <section className="lab-card controls-card" data-demo="stress">
       <span className="eyebrow">01 / Stress test</span>
       <h2>How far can you push it?</h2>
       <p className="muted">Alter the photograph, then measure what the pipeline loses. Every run uses the actual edited pixels.</p>

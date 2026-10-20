@@ -65,7 +65,7 @@ export function ReviewWorkspace({ state, experiment, threshold, onThreshold, onR
       </div>}
       <div className="review-decision"><h4>Human decision</h4><p className="small muted">Label the proposed value against the page or known ground truth. For a conflict, the proposed value is the first non-empty reading.</p>
         <label className="correction-label">Proposed / corrected value<input value={value} onChange={e => setValue(e.target.value)} /></label>
-        <div className="preset-row"><button disabled={!experiment} onClick={() => review('correct')}>Original is correct</button><button disabled={!experiment} onClick={() => review('incorrect')}>Original is wrong</button><button className="primary" disabled={!experiment || !value.trim()} onClick={() => review('corrected')}>Save correction</button></div>
+        <div className="preset-row" data-demo="review"><button disabled={!experiment} onClick={() => review('correct')}>Original is correct</button><button disabled={!experiment} onClick={() => review('incorrect')}>Original is wrong</button><button className="primary" disabled={!experiment || !value.trim()} onClick={() => review('corrected')}>Save correction</button></div>
         {reviewed && <p className="small good-text">Recorded: {reviewed.decision}{reviewed.decision === 'corrected' ? ` → ${reviewed.value}` : ''}. Original extraction is preserved.</p>}
       </div>
     </section>

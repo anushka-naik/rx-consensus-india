@@ -62,7 +62,7 @@ def test_full_run_reaches_complete_in_topological_order(client: TestClient):
                         "extract_medgemma_image",
                         "translate_text_doctr",
                         "translate_text_easyocr",
-                        "translate_image",
+                        "translate_medgemma_image",
                         "agreement",
                     ]
                 ),

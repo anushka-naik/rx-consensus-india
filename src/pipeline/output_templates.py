@@ -66,5 +66,5 @@ def validation_error(fields, schema: dict) -> str | None:
 
 
 def output_cache_key(structured: bool, template: dict | None) -> str:
-    config = {"version": 3, "structured": structured, "template": template if structured else None}
+    config = {"version": 4, "structured": structured, "template": template if structured else None}
     return hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()[:16]

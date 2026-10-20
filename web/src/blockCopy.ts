@@ -12,22 +12,22 @@ const COPY: Record<string, { title: string; caption: string }> = {
   extract_medgemma_text_doctr: { title: "Extract from Latin text", caption: "MedGemma reads the docTR output" },
   extract_medgemma_text_easyocr: { title: "Extract from Devanagari text", caption: "MedGemma reads the EasyOCR output" },
   extract_medgemma_image: { title: "Extract from page image", caption: "MedGemma reads the photo, no OCR" },
+  extract_qwen_image: { title: "Extract from page image (Qwen)", caption: "Qwen2.5-VL reads the photo, keeps the original script" },
   translate_text_doctr: { title: "Translate to English", caption: "Latin-text extraction" },
   translate_text_easyocr: { title: "Translate to English", caption: "Devanagari-text extraction" },
-  translate_image: { title: "Translate to English", caption: "Page-image extraction" },
-  agreement: { title: "Field agreement", caption: "Votes across the three extractions" },
+  translate_medgemma_image: { title: "Translate to English", caption: "MedGemma page-image extraction" },
+  translate_qwen_image: { title: "Translate to English (Sarvam)", caption: "Sarvam-Translate, one string at a time" },
+  agreement: { title: "Field agreement", caption: "Votes across the enabled extractions" },
 };
 
 export function blockCopy(block: BlockMeta): { title: string; caption: string | null } {
   return COPY[block.id] ?? { title: block.label, caption: null };
 }
 
-/** Short names for the three extraction paths, used as table columns. */
-export const SOURCE_NAMES: Record<string, string> = {
-  extract_medgemma_text_doctr: "Latin OCR",
-  extract_medgemma_text_easyocr: "Devanagari OCR",
-  extract_medgemma_image: "Page image",
-};
+/** Column and row label for an extraction source; the backend supplies it. */
+export function sourceLabel(id: string, blocks: BlockMeta[]): string {
+  return blocks.find((b) => b.id === id)?.short_label ?? id;
+}
 
 /** Graph columns, left to right; each is one stage of the pipeline. */
 export const STAGES: { kind: BlockMeta["kind"]; label: string }[] = [

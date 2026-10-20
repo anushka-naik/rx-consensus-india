@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import type { GraphState } from './PipelineGraph';
-import { SOURCE_NAMES } from './blockCopy';
+import { sourceLabel } from './blockCopy';
+import type { BlockMeta } from './api';
 import { accepts, agreementFrom, candidate, cropImage, downloadJSON, evidenceBoxes, matchesEvidence, score, type Experiment, type Region, type Review } from './experiments';
 
 interface Props {
-  state: GraphState; experiment: Experiment | undefined; threshold: number; onThreshold: (n: number) => void;
+  state: GraphState; blocks: BlockMeta[]; experiment: Experiment | undefined; threshold: number; onThreshold: (n: number) => void;
   onReview: (field: string, review: Review) => void; onRetry: (blob: Blob, field: string, region: Region) => void;
   retryState: GraphState | null; retryRunning: boolean; retryField: string | null;
 }
-export function ReviewWorkspace({ state, experiment, threshold, onThreshold, onReview, onRetry, retryState, retryRunning, retryField }: Props) {
+export function ReviewWorkspace({ state, blocks, experiment, threshold, onThreshold, onReview, onRetry, retryState, retryRunning, retryField }: Props) {
   const agreement = agreementFrom(state);
   const [selected, setSelected] = useState<string | null>(null);
   const [source, setSource] = useState('ocr_doctr');
@@ -50,7 +51,7 @@ export function ReviewWorkspace({ state, experiment, threshold, onThreshold, onR
     </section>
     <section className="lab-card evidence-card">
       <div className="section-top"><div><span className="eyebrow">Field evidence</span><h3>{row?.field}</h3></div><span className={`pill ${row && accepts(row, threshold) ? 'good' : 'warn'}`}>{row && accepts(row, threshold) ? 'Policy accepts' : 'Needs review'}</span></div>
-      <div className="source-votes">{row && Object.entries(row.values).map(([src, v]) => <div key={src}><span>{SOURCE_NAMES[src] ?? src}</span><strong>{v ?? 'Not found'}</strong></div>)}</div>
+      <div className="source-votes">{row && Object.entries(row.values).map(([src, v]) => <div key={src}><span>{sourceLabel(src, blocks)}</span><strong>{v ?? 'Not found'}</strong></div>)}</div>
       <div className="evidence-toolbar"><label>OCR overlay <select value={source} onChange={e => { setSource(e.target.value); setRegion(null); }}><option value="ocr_doctr">docTR · Latin</option><option value="ocr_easyocr_hindi">EasyOCR · Devanagari</option></select></label><span className="small muted">{boxes.length} candidate text matches</span></div>
       <p className="small muted">Highlights match extracted text to OCR boxes; they are candidate evidence, not verified attribution. Direct-image extraction has no box attribution. If a saved EasyOCR result has no boxes, rerun with saved results off. Drag on the page to select a retry crop.</p>
       {image ? <CropSelector key={experiment?.id} image={image} boxes={boxes} region={region} onRegion={setRegion} /> : <p className="muted">Conditioned image unavailable.</p>}
@@ -100,9 +101,9 @@ export function PolicyCurve({ experiment }: { experiment: Experiment | undefined
     return { threshold, coverage: accepted.length / rows.length, accuracy, labeled: labeled.length };
   });
   return <div><svg viewBox="0 0 560 180" role="img" aria-label="Policy threshold versus accepted field coverage and manually labeled accuracy" className="policy-chart">
-    {[0, .5, 1].map(v => <g key={v}><line x1="40" x2="530" y1={140 - v * 110} y2={140 - v * 110} stroke="#e8ecf0" /><text x="8" y={144 - v * 110} fontSize="11" fill="#64748b">{v * 100}%</text></g>)}
-    <polyline points={points.map(p => `${40 + p.threshold * 490},${140 - p.coverage * 110}`).join(' ')} fill="none" stroke="#6366f1" strokeWidth="2.5" />
-    {points.filter(p => p.accuracy !== null).map(p => <circle key={p.threshold} cx={40 + p.threshold * 490} cy={140 - p.accuracy! * 110} r="3" fill="#0f766e"><title>Threshold {p.threshold.toFixed(2)}: {Math.round(p.accuracy! * 100)}% correct among {p.labeled} labeled accepted fields</title></circle>)}
-    <text x="40" y="165" fontSize="11" fill="#64748b">0 · permissive</text><text x="430" y="165" fontSize="11" fill="#64748b">1 · strict threshold</text>
+    {[0, .5, 1].map(v => <g key={v}><line x1="40" x2="530" y1={140 - v * 110} y2={140 - v * 110} stroke="#e5e5ea" /><text x="8" y={144 - v * 110} fontSize="11" fill="#6e6e73">{v * 100}%</text></g>)}
+    <polyline points={points.map(p => `${40 + p.threshold * 490},${140 - p.coverage * 110}`).join(' ')} fill="none" stroke="#0071e3" strokeWidth="2.5" />
+    {points.filter(p => p.accuracy !== null).map(p => <circle key={p.threshold} cx={40 + p.threshold * 490} cy={140 - p.accuracy! * 110} r="3" fill="#248a3d"><title>Threshold {p.threshold.toFixed(2)}: {Math.round(p.accuracy! * 100)}% correct among {p.labeled} labeled accepted fields</title></circle>)}
+    <text x="40" y="165" fontSize="11" fill="#6e6e73">0 · permissive</text><text x="430" y="165" fontSize="11" fill="#6e6e73">1 · strict threshold</text>
   </svg><p className="small muted"><span className="legend indigo" />Accepted coverage <span className="legend teal" />Accuracy among manually labeled accepted fields. Unlabeled predictions are excluded from accuracy.</p></div>;
 }

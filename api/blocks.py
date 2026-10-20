@@ -1,29 +1,36 @@
 """Block registry: the pipeline demo's fixed DAG, expressed as a dict of
 Block objects. Each block wraps one function from src/pipeline/*.
 
-Metadata (id, kind, label, depends_on, slot) is served as-is by
+Metadata (id, kind, label, depends_on, slot, short_label) is served as-is by
 GET /api/blocks for the frontend to render the graph shape. `run` is
 the actual pipeline call, invoked by the executor (api/graph.py) during
 a POST /api/pipeline/run. `to_public` converts a block's raw result
 (which may include a non-JSON-serializable numpy array) into a
 JSON-safe dict for SSE events; blocks that already return JSON-safe
 dicts leave it as None (the executor falls back to the raw result).
+
+Photo readers (src/pipeline/photo_readers.py) generate their extraction and
+translation blocks, so adding a model does not require editing the block list.
 """
 
 from __future__ import annotations
 
 import base64
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Callable
 
 import cv2
 
-from pipeline.agreement import compare_extractions
+from pipeline.agreement import compare_extractions, compare_template_extractions
 from pipeline.conditioning import condition_image
-from pipeline.extraction_medgemma import extract_fields, extract_fields_from_image
+from pipeline.extraction_medgemma import extract_fields, read_plain_text
+from pipeline.drug_lexicon import apply_lexicon
 from pipeline.ocr_baseline import run_ocr
 from pipeline.ocr_indic_easyocr import run_indic_ocr
+from pipeline.output_templates import DEFAULT_TEMPLATE
+from pipeline.photo_readers import PHOTO_READERS, PhotoReader
 from pipeline.translation_medgemma import translate_fields
+from pipeline.translation_sarvam import translate_fields_sarvam
 
 
 @dataclass
@@ -37,6 +44,7 @@ class Block:
     to_public: Callable[[dict], dict] | None = None
     any_deps: bool = False  # see api/graph.py
     cacheable: bool = True  # see api/cache.py; False for cheap, still-changing logic
+    short_label: str | None = None  # column header in the agreement table
 
 
 def _run_condition(inputs: dict) -> dict:
@@ -75,120 +83,156 @@ def _run_extract_text(inputs: dict) -> dict:
     return {"fields": extract_fields(text)}
 
 
-def _run_extract_image(inputs: dict) -> dict:
-    return {"fields": extract_fields_from_image(inputs["conditioned"])}
+def _make_photo_run(reader: PhotoReader) -> Callable[[dict], dict]:
+    def _run(inputs: dict) -> dict:
+        return {"fields": reader.read(inputs["conditioned"])}
+
+    return _run
 
 
-# Each extractor gets its own translation block; agreement compares the
-# translated fields but reports them under the extractor's id.
-EXTRACTORS = (
-    "extract_medgemma_text_doctr",
-    "extract_medgemma_text_easyocr",
-    "extract_medgemma_image",
+def _make_translate_run(translator: str, template: dict | None = None) -> Callable[[dict], dict]:
+    def _run(inputs: dict) -> dict:
+        fields = inputs.get("fields")
+        if not isinstance(fields, dict) or "error" in fields:
+            # Nothing usable to translate; pass it on so agreement reports why.
+            return {"fields": fields, "original_fields": fields, "translated": False}
+        matched, lexicon = apply_lexicon(fields)
+        if translator == "sarvam":
+            translated = translate_fields_sarvam(matched)
+        else:
+            translated = translate_fields(matched, template=template)
+        return {**translated, "original_fields": fields, "lexicon": lexicon}
+
+    return _run
+
+
+@dataclass(frozen=True)
+class ExtractionSource:
+    extract_id: str
+    translate_id: str
+    short_label: str
+    translator: str
+    label: str
+    depends_on: str
+
+
+TEXT_SOURCES = (
+    ExtractionSource(
+        "extract_medgemma_text_doctr", "translate_text_doctr", "Latin OCR", "medgemma",
+        "MedGemma from docTR text", "ocr_doctr",
+    ),
+    ExtractionSource(
+        "extract_medgemma_text_easyocr", "translate_text_easyocr", "Devanagari OCR", "medgemma",
+        "MedGemma from EasyOCR Hindi text", "ocr_easyocr_hindi",
+    ),
 )
-TRANSLATOR_FOR = {extract_id: f"translate_{extract_id.removeprefix('extract_medgemma_')}" for extract_id in EXTRACTORS}
-EXTRACTOR_FOR = {v: k for k, v in TRANSLATOR_FOR.items()}
-
-
-def _run_translate(inputs: dict) -> dict:
-    fields = inputs.get("fields")
-    if not isinstance(fields, dict) or "error" in fields:
-        # Nothing usable to translate; pass it on so agreement reports why.
-        return {"fields": fields, "original_fields": fields, "translated": False}
-    return {**translate_fields(fields), "original_fields": fields}
-
-
-def _run_agreement(inputs: dict) -> dict:
-    by_extractor = {EXTRACTOR_FOR[dep]: out for dep, out in inputs["by_dep"].items()}
-    result = compare_extractions({src: out.get("fields") for src, out in by_extractor.items()})
-    before = compare_extractions(
-        {src: out.get("original_fields") for src, out in by_extractor.items()}
+PHOTO_SOURCES = tuple(
+    ExtractionSource(
+        f"extract_{r.key}_image", f"translate_{r.key}_image", r.label, r.translator,
+        f"{r.label} direct from image", "condition",
     )
+    for r in PHOTO_READERS
+)
+SOURCES = TEXT_SOURCES + PHOTO_SOURCES
+
+TRANSLATOR_FOR = {s.extract_id: s.translate_id for s in SOURCES}
+EXTRACTOR_FOR = {v: k for k, v in TRANSLATOR_FOR.items()}
+TRANSLATOR_NAME = {s.translate_id: s.translator for s in SOURCES}
+PHOTO_READER_FOR = {f"extract_{r.key}_image": r for r in PHOTO_READERS}
+
+
+def _agreement(inputs: dict, compare: Callable[[dict], dict]) -> dict:
+    by_extractor = {EXTRACTOR_FOR[dep]: out for dep, out in inputs["by_dep"].items()}
+    result = compare({src: out.get("fields") for src, out in by_extractor.items()})
+    before = compare({src: out.get("original_fields") for src, out in by_extractor.items()})
     result["before_translation"] = before["summary"]
     result["translated"] = {src: bool(out.get("translated")) for src, out in by_extractor.items()}
     return result
 
 
-BLOCKS: dict[str, Block] = {
-    b.id: b
-    for b in [
+def _build_blocks() -> dict[str, Block]:
+    text_extract = [
         Block(
-            id="condition",
-            kind="condition",
-            label="Condition image",
-            depends_on=(),
-            run=_run_condition,
-            to_public=_condition_to_public,
-        ),
-        Block(
-            id="ocr_doctr",
-            kind="ocr",
-            label="docTR (Latin)",
-            depends_on=("condition",),
-            slot="ocr",
-            run=_make_ocr_run(run_ocr),
-        ),
-        Block(
-            id="ocr_easyocr_hindi",
-            kind="ocr",
-            label="EasyOCR Hindi (Devanagari)",
-            depends_on=("condition",),
-            slot="ocr",
-            run=_make_ocr_run(run_indic_ocr),
-        ),
-        Block(
-            id="extract_medgemma_text_doctr",
+            id=s.extract_id,
             kind="extract",
-            label="MedGemma from docTR text",
-            depends_on=("ocr_doctr",),
+            label=s.label,
+            depends_on=(s.depends_on,),
             run=_run_extract_text,
-        ),
-        Block(
-            id="extract_medgemma_text_easyocr",
-            kind="extract",
-            label="MedGemma from EasyOCR Hindi text",
-            depends_on=("ocr_easyocr_hindi",),
-            run=_run_extract_text,
-        ),
-        Block(
-            id="extract_medgemma_image",
-            kind="extract",
-            label="MedGemma direct from image",
-            depends_on=("condition",),
-            run=_run_extract_image,
-        ),
-        *[
-            Block(
-                id=TRANSLATOR_FOR[extract_id],
-                kind="translate",
-                label=f"Translate → English ({source})",
-                depends_on=(extract_id,),
-                run=_run_translate,
-            )
-            for extract_id, source in zip(EXTRACTORS, ("docTR", "EasyOCR", "image"))
-        ],
-        Block(
-            id="agreement",
-            kind="agree",
-            label="Field agreement",
-            depends_on=tuple(TRANSLATOR_FOR.values()),
-            any_deps=True,
-            cacheable=False,
-            run=_run_agreement,
-        ),
+            short_label=s.short_label,
+        )
+        for s in TEXT_SOURCES
     ]
-}
+    photo_extract = [
+        Block(
+            id=s.extract_id,
+            kind="extract",
+            label=s.label,
+            depends_on=(s.depends_on,),
+            run=_make_photo_run(PHOTO_READER_FOR[s.extract_id]),
+            short_label=s.short_label,
+        )
+        for s in PHOTO_SOURCES
+    ]
+    translate = [
+        Block(
+            id=s.translate_id,
+            kind="translate",
+            label=f"Translate → English ({s.short_label})",
+            depends_on=(s.extract_id,),
+            run=_make_translate_run(s.translator),
+        )
+        for s in SOURCES
+    ]
+    return {
+        b.id: b
+        for b in [
+            Block(
+                id="condition",
+                kind="condition",
+                label="Condition image",
+                depends_on=(),
+                run=_run_condition,
+                to_public=_condition_to_public,
+            ),
+            Block(
+                id="ocr_doctr",
+                kind="ocr",
+                label="docTR (Latin)",
+                depends_on=("condition",),
+                slot="ocr",
+                run=_make_ocr_run(run_ocr),
+            ),
+            Block(
+                id="ocr_easyocr_hindi",
+                kind="ocr",
+                label="EasyOCR Hindi (Devanagari)",
+                depends_on=("condition",),
+                slot="ocr",
+                run=_make_ocr_run(run_indic_ocr),
+            ),
+            *text_extract,
+            *photo_extract,
+            *translate,
+            Block(
+                id="agreement",
+                kind="agree",
+                label="Field agreement",
+                depends_on=tuple(TRANSLATOR_FOR.values()),
+                any_deps=True,
+                cacheable=False,
+                run=lambda inputs: _agreement(inputs, compare_extractions),
+            ),
+        ]
+    }
+
+
+BLOCKS: dict[str, Block] = _build_blocks()
 
 
 def configured_blocks(structured: bool, template: dict) -> dict[str, Block]:
     """Per-run callables keep concurrent output configurations isolated."""
-    from dataclasses import replace
-
-    from pipeline.agreement import compare_template_extractions
-    from pipeline.extraction_medgemma import read_plain_text
-    from pipeline.output_templates import DEFAULT_TEMPLATE
-
     configured = dict(BLOCKS)
+    compare = compare_extractions if template == DEFAULT_TEMPLATE else compare_template_extractions
 
     def extract_text(inputs):
         if not inputs.get("text"):
@@ -197,31 +241,22 @@ def configured_blocks(structured: bool, template: dict) -> dict[str, Block]:
             return read_plain_text(text=inputs["text"])
         return {"fields": extract_fields(inputs["text"], template=template)}
 
-    def extract_image(inputs):
-        if not structured:
-            return read_plain_text(image=inputs["conditioned"])
-        return {"fields": extract_fields_from_image(inputs["conditioned"], template=template)}
+    def photo_extract(reader: PhotoReader):
+        def run(inputs):
+            if not structured:
+                return reader.transcribe(inputs["conditioned"])
+            return {"fields": reader.read(inputs["conditioned"], template=template)}
 
-    def translate(inputs):
-        fields = inputs.get("fields")
-        if not isinstance(fields, dict) or "error" in fields:
-            return {"fields": fields, "original_fields": fields, "translated": False}
-        return {**translate_fields(fields, template=template), "original_fields": fields}
-
-    def agree(inputs):
-        by_extractor = {EXTRACTOR_FOR[dep]: out for dep, out in inputs["by_dep"].items()}
-        compare = compare_extractions if template == DEFAULT_TEMPLATE else compare_template_extractions
-        result = compare({src: out.get("fields") for src, out in by_extractor.items()})
-        before = compare({src: out.get("original_fields") for src, out in by_extractor.items()})
-        result["before_translation"] = before["summary"]
-        result["translated"] = {src: bool(out.get("translated")) for src, out in by_extractor.items()}
-        return result
+        return run
 
     for block_id, block in BLOCKS.items():
         if block.kind == "extract":
-            configured[block_id] = replace(block, run=extract_image if block_id.endswith("_image") else extract_text)
+            run = photo_extract(PHOTO_READER_FOR[block_id]) if block_id in PHOTO_READER_FOR else extract_text
+            configured[block_id] = replace(block, run=run)
         elif block.kind == "translate":
-            configured[block_id] = replace(block, run=translate)
+            configured[block_id] = replace(
+                block, run=_make_translate_run(TRANSLATOR_NAME[block_id], template)
+            )
         elif block.kind == "agree":
-            configured[block_id] = replace(block, run=agree)
+            configured[block_id] = replace(block, run=lambda inputs: _agreement(inputs, compare))
     return configured

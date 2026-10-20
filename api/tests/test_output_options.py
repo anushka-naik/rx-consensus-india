@@ -123,7 +123,7 @@ def test_api_output_modes_and_template_changes_do_not_replay_old_fields(client, 
 
     monkeypatch.setattr(ollama_client.requests, "post", post)
     image = Path(__file__).resolve().parents[2] / "samples/placeholder_smoke_test.png"
-    enabled = ["condition", "extract_medgemma_image", "translate_image", "agreement"]
+    enabled = ["condition", "extract_medgemma_image", "translate_medgemma_image", "agreement"]
 
     def run(structured, template):
         response = client.post('/api/pipeline/run', files={"image": ("test.png", image.read_bytes(), "image/png")}, data={
@@ -145,7 +145,7 @@ def test_api_output_modes_and_template_changes_do_not_replay_old_fields(client, 
     assert second["condition"]["cached"] is True
     assert replay["extract_medgemma_image"]["cached"] is True
     assert plain["extract_medgemma_image"]["output"]["text"] == "Test Patient Age 34"
-    assert "translate_image" not in plain and "agreement" not in plain
+    assert "translate_medgemma_image" not in plain and "agreement" not in plain
     assert len(calls) == 3
 
 

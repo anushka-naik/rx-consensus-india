@@ -5,41 +5,41 @@
  * chosen dark enough to read as text on white.
  */
 export const colors = {
-  canvas: "#f5f7fa",
+  canvas: "#f5f5f7",
   surface: "#ffffff",
-  surfaceRaised: "#eef1f5",
-  border: "#e8ecf0",
-  borderStrong: "#cbd3dc",
-  text: "#0f172a",
-  textMuted: "#64748b",
-  accent: "#6366f1",
-  accentSoft: "#eef0fe",
+  surfaceRaised: "#f0f0f2",
+  border: "#e5e5ea",
+  borderStrong: "#c7c7cc",
+  text: "#1d1d1f",
+  textMuted: "#6e6e73",
+  accent: "#0071e3",
+  accentSoft: "#eaf3ff",
   onAccent: "#ffffff",
   status: {
-    idle: "#94a3b8",
-    running: "#6366f1",
-    done: "#0f766e",
-    error: "#b91c1c",
-    skipped: "#94a3b8",
+    idle: "#aeaeb2",
+    running: "#0071e3",
+    done: "#248a3d",
+    error: "#d70015",
+    skipped: "#aeaeb2",
   },
 } as const;
 
 /** Agreement verdicts: agree reads as "confirmed", majority as "caution",
  * conflict as "needs review". */
 export const agreementColors = {
-  agree: "#0f766e",
-  majority: "#b45309",
-  conflict: "#b91c1c",
+  agree: "#248a3d",
+  majority: "#c93400",
+  conflict: "#d70015",
 } as const;
 
 export type StatusKey = keyof typeof colors.status;
 
 export const fonts = {
-  sans: "'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', sans-serif",
-  mono: "'Fira Code', ui-monospace, 'SFMono-Regular', Menlo, monospace",
+  sans: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', system-ui, sans-serif",
+  mono: "ui-monospace, 'SF Mono', Menlo, monospace",
 };
 
 export const shadow = {
-  card: "0 1px 2px rgba(15, 23, 42, 0.04)",
-  sheet: "-12px 0 32px rgba(15, 23, 42, 0.08)",
+  card: "0 1px 2px rgba(0, 0, 0, 0.04), 0 0 0 0.5px rgba(0, 0, 0, 0.05)",
+  sheet: "-16px 0 40px rgba(0, 0, 0, 0.10)",
 };

@@ -25,7 +25,7 @@ export function RunOutputs({ state, experiment, blocks, running, onReview, onHis
       return <article className="reading-output" key={block.id}>
         <div className="section-top"><h4>{blockCopy(block).title}</h4><span className={`pill ${['model_repetition', 'model_incomplete'].includes(state.failureDetails?.[block.id]?.code ?? '') ? 'warn' : ''}`}>{['model_repetition', 'model_incomplete'].includes(state.failureDetails?.[block.id]?.code ?? '') ? 'Unavailable' : state.status[block.id]}{state.cached[block.id] ? ' · saved' : ''}</span></div>
         {error ? <FailureNotice message={error} details={state.failureDetails?.[block.id]} /> : output ? <pre>{output.text ?? (output.fields != null ? JSON.stringify(output.fields, null, 2) : output.skipped_reason ?? 'No output detected.')}</pre> : <p className="small muted">{state.detail?.[block.id] ?? 'Waiting for this branch…'}</p>}
-        {['model_repetition', 'model_incomplete'].includes(state.failureDetails?.[block.id]?.code ?? '') && block.id === 'extract_medgemma_image' && <div className="preset-row">{onBaseline && <button disabled={running} onClick={onBaseline}>Run clean baseline →</button>}<button disabled={running} onClick={onUseOcr}>Switch to OCR-only mode →</button></div>}
+        {['model_repetition', 'model_incomplete'].includes(state.failureDetails?.[block.id]?.code ?? '') && block.id.endsWith('_image') && <div className="preset-row">{onBaseline && <button disabled={running} onClick={onBaseline}>Run clean baseline →</button>}<button disabled={running} onClick={onUseOcr}>Switch to OCR-only mode →</button></div>}
         {!error && <InferenceNotice attempts={output?.inference} />}
       </article>;
     })}</div>

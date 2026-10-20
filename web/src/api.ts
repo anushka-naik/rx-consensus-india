@@ -4,6 +4,7 @@ export interface BlockMeta {
   label: string;
   depends_on: string[];
   slot: string | null;
+  short_label: string | null;
 }
 
 export type BlockStatus = "idle" | "running" | "done" | "error" | "skipped";
@@ -65,11 +66,18 @@ export interface AgreementSummary {
   agreement_rate: number | null;
 }
 
+export interface LexiconMatch {
+  read_as: string;
+  matched: string | null;
+  score: number | null;
+}
+
 export interface TranslateOutput {
   fields: unknown;
   original_fields: unknown;
   translated: boolean;
   translation_error?: string;
+  lexicon?: LexiconMatch[];
 }
 
 export interface OutputConfig { structured: boolean; template: Record<string, unknown> | null }

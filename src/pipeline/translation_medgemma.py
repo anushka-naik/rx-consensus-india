@@ -21,6 +21,7 @@ import json
 import unicodedata
 
 
+from pipeline.clinical_glossary import map_strings, normalize_clinical_terms
 from pipeline.ollama_client import DEFAULT_TIMEOUT, MODEL, chat
 from pipeline.output_templates import template_schema, validation_error
 
@@ -37,7 +38,11 @@ is in English, written in Latin script:
 - Transliterate personal names into Latin letters instead of translating \
 them, e.g. "रमेश कुमार" -> "Ramesh Kumar".
 - Keep drug names, numbers, units and abbreviations (OD, BD, TDS, HS, PRN, \
-mg, ml) exactly as they are.
+mg, ml) exactly as they are. Never translate a drug name into a common word \
+(e.g. not "Injection" for a medicine name): if a drug name is in Hindi, write \
+its standard generic spelling in Latin letters.
+- Write dosage forms as "tablet", "capsule" or "drop", never "bullet".
+- Keep a diagnosis as one short English term (e.g. "Hypertension", "Type 2 Diabetes").
 - Leave values that are already in English unchanged.
 - If a value is unreadable or meaningless, leave it unchanged -- do not guess.
 - Do not add, remove, merge, reorder or correct any field or list item.
@@ -72,12 +77,13 @@ def translate_fields(fields: dict, timeout: float = DEFAULT_TIMEOUT, *, template
     if not needs_translation(fields):
         return {"fields": fields, "translated": False}
 
+    glossed = map_strings(fields, normalize_clinical_terms)
     response = chat(
         {
             "model": MODEL,
             "messages": [
                 {"role": "system", "content": TRANSLATE_PROMPT},
-                {"role": "user", "content": json.dumps(fields, ensure_ascii=False)},
+                {"role": "user", "content": json.dumps(glossed, ensure_ascii=False)},
             ],
             "format": template_schema(template) if template is not None else "json",
             "stream": False,

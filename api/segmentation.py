@@ -1,6 +1,7 @@
 """Independent experimental line-reading API; no changes to the full-page DAG."""
 import hashlib
 import json
+from typing import Literal
 
 import cv2
 import numpy as np
@@ -9,7 +10,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from pipeline.segmentation import segment_and_read, transcript_metrics
-from pipeline.extraction_medgemma import extract_fields
+from pipeline.line_extraction import MODELS, extract_line_fields, source_support
 from pipeline.output_templates import DEFAULT_TEMPLATE, template_schema
 from pipeline.ollama_client import inference_trace
 
@@ -51,19 +52,21 @@ class TranscriptLine(BaseModel):
     id: str = Field(max_length=40)
     text: str = Field(max_length=4000)
     reviewed: bool = False
+    bbox: tuple[int, int, int, int] | None = None
 
 
 class Extraction(BaseModel):
     lines: list[TranscriptLine] = Field(max_length=160)
     template: dict | None = None
+    model: Literal["medgemma", "qwen"] = "medgemma"
+    policy: Literal["reviewed", "draft"] = "reviewed"
 
 
 def _extract(request: Extraction):
-    # Only explicitly reviewed lines are admitted; original predictions remain
-    # in the client's evidence export. The LLM does not repair handwriting.
-    source = [{"id": line.id, "text": line.text} for line in request.lines if line.reviewed and line.text.strip()]
+    source = [line.model_dump(exclude_none=True) for line in request.lines
+              if (line.reviewed or request.policy == "draft") and line.text.strip()]
     if not source:
-        raise HTTPException(400, "Review and include at least one readable line before extracting fields.")
+        raise HTTPException(400, "Include at least one readable line; reviewed mode requires verified lines.")
     if len({line.id for line in request.lines}) != len(request.lines):
         raise HTTPException(400, "Line IDs must be unique.")
     template = request.template if request.template is not None else DEFAULT_TEMPLATE
@@ -72,9 +75,13 @@ def _extract(request: Extraction):
     except (ValueError, TypeError) as exc:
         raise HTTPException(400, str(exc)) from exc
     with inference_trace() as trace:
-        fields = extract_fields("\n".join(line["text"] for line in source), template=template)
-    return {"fields": fields, "source_lines": source, "inference": trace,
-            "note": "Fields are model predictions from reviewed text. Source lines identify the input, not verified per-field attribution."}
+        proposed = extract_line_fields(source, template, request.model)
+    fields, support = source_support(proposed, source)
+    return {"fields": fields, "proposed_fields": proposed, "support": support,
+            "source_lines": source, "inference": trace, "model": MODELS[request.model],
+            "policy": request.policy, "template": template,
+            "note": "Unverified field predictions. Unsupported scalar values are withheld as null. "
+                    "A source match confirms text occurrence, not correct field attribution or OCR accuracy."}
 
 
 @router.post("/extract")

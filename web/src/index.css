@@ -390,3 +390,9 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11px; line-heig
 .reader-picker-row > [role=group] > span:last-child { display: none; }
 .reader-picker-row > [role=group] > span:first-child { font-size: 11px !important; }
 .reader-picker-row button { font-size: 11px !important; padding: 5px 9px !important; }
+
+.line-output { max-width: 1600px; margin: 0 auto; }
+.line-output pre { font-size: 14px; padding: 14px; background: #fafafc; border-radius: 8px; max-height: 55vh; overflow: auto; }
+.line-output details { overflow-x: auto; }
+.line-output table { width: 100%; border-collapse: collapse; text-align: left; font-size: 12px; }
+.line-output th, .line-output td { padding: 10px 8px; border-bottom: 1px solid #e5e5ea; overflow-wrap: anywhere; }

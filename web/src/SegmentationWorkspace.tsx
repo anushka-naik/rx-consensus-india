@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
+import type { LineExtraction, LineOutputSnapshot } from './LineOutput';
 import { downloadJSON, isDegraded, transformImage, type Perturbation } from './experiments';
 
 interface Reading { text: string; confidence: number; variant: string }
@@ -12,6 +13,7 @@ interface Metric { cer: number; wer: number; normalization: string }
 interface Audit { at: string; line: string; action: string; value: unknown }
 interface Props {
   source: string | null; sourceName: string; settings: Perturbation; template: Record<string, unknown> | null;
+  onOutput: (output: LineOutputSnapshot | null) => void; onShowOutput: () => void;
   structured: boolean; templateError: string | null; busy: boolean; onBusy: (value: boolean) => void;
 }
 async function post(path: string, body: FormData | object) {
@@ -23,11 +25,12 @@ async function post(path: string, body: FormData | object) {
   return result;
 }
 
-export function SegmentationWorkspace({ source, sourceName, settings, template, structured, templateError, busy, onBusy }: Props) {
+export function SegmentationWorkspace({ source, sourceName, settings, template, structured, templateError, busy, onBusy, onOutput, onShowOutput }: Props) {
   const [page, setPage] = useState<Page | null>(null);
   const [snapshot, setSnapshot] = useState<Blob | null>(null);
   const [image, setImage] = useState<string | null>(null);
   const [recognizer, setRecognizer] = useState('easyocr_hi');
+  const [model, setModel] = useState('qwen');
   const [modified, setModified] = useState(false);
   const [inputNote, setInputNote] = useState('Original image');
   const [selected, setSelected] = useState<string | null>(null);
@@ -36,7 +39,7 @@ export function SegmentationWorkspace({ source, sourceName, settings, template, 
   const [audit, setAudit] = useState<Audit[]>([]);
   const [error, setError] = useState('');
   const [activity, setActivity] = useState('');
-  const [fields, setFields] = useState<unknown>(null);
+  const [fields, setFields] = useState<LineExtraction | null>(null);
   const [reference, setReference] = useState('');
   const [baseline, setBaseline] = useState('');
   const [metrics, setMetrics] = useState<{ segmented: Metric; baseline?: Metric } | null>(null);
@@ -51,6 +54,20 @@ export function SegmentationWorkspace({ source, sourceName, settings, template, 
     const url = URL.createObjectURL(snapshot); setImage(url);
     return () => URL.revokeObjectURL(url);
   }, [snapshot]);
+  useEffect(() => {
+    onOutput(page ? { transcript, inputNote, recognizer: page.recognizer, reviewed: included.length, total: page.lines.length, extraction: fields } : null);
+  }, [page, transcript, inputNote, included.length, fields, onOutput]);
+  async function extract(policy: 'reviewed' | 'draft') {
+    if (!page) return;
+    await task('Extracting fields from ordered line text…', async () => {
+      setFields(null);
+      const result = await post('extract', {
+        lines: page.lines.map(item => ({ id: item.id, bbox: item.bbox, text: edits[item.id]?.text ?? item.text, reviewed: edits[item.id]?.reviewed ?? false })),
+        template, model, policy,
+      }) as LineExtraction;
+      setFields(result); onShowOutput();
+    });
+  }
   function log(id: string, action: string, value: unknown) {
     setAudit(prev => [...prev, { at: new Date().toISOString(), line: id, action, value }]);
   }
@@ -111,7 +128,7 @@ export function SegmentationWorkspace({ source, sourceName, settings, template, 
   const validBox = box && box[2] - box[0] > 2 && box[3] - box[1] > 2;
   return <section className="lab-card segmentation-workspace">
     <div className="section-top"><div><span className="eyebrow">Line recognition experiment</span><h2>Read locally. Reconstruct with evidence.</h2></div><div className="preset-row"><button disabled={!source || busy} className="primary" data-demo="lines" onClick={read}>Detect & read lines</button><button disabled={!page || busy} onClick={() => downloadJSON('line-reading.json', { page: { ...page, text: originalTranscript }, initialTranscript: page?.text, edits, transcript, audit, inputNote, fields, reference, baseline, metrics })}>Export evidence</button></div></div>
-    <details className="line-reading-help"><summary>How line reading works</summary><p className="small muted">Script-specific recognition · original image coordinates. Padded lines retain context; low-scoring lines get one contrast retry. No model silently rewrites the transcript. This experiment runs separately from the full-page pipeline.</p></details>
+    <details className="line-reading-help"><summary>How line reading works</summary><p className="small muted">Script-specific recognition · original image coordinates. Padded lines retain context; low-scoring lines get one contrast retry. No model silently rewrites the transcript. The model extracts fields from ordered OCR text and coordinates, rather than rereading the full-page image. Review still matters: good boxes do not guarantee correct characters.</p></details>
     <div className="line-run-options"><label>Recognizer for the next run <select disabled={busy} value={recognizer} onChange={e => setRecognizer(e.target.value)}><option value="easyocr_hi">Hindi / Devanagari · EasyOCR</option><option value="doctr_latin">English / Latin · docTR</option></select></label>
     <label className="cache-toggle"><input type="checkbox" disabled={busy} checked={modified} onChange={e => setModified(e.target.checked)} />Apply current Stress test settings to the next line run</label></div>
     {activity && <p role="status">{activity} Large pages may take a few minutes.</p>}
@@ -141,9 +158,12 @@ export function SegmentationWorkspace({ source, sourceName, settings, template, 
         </div>
       </div>
       <div className="segmentation-layout segmentation-bottom"><div><h3>Assembled transcript</h3><p className="small muted">All regions in reading order, including unreviewed text. Empty regions retain an unreadable marker. Corrections stay separate from OCR predictions.</p><pre>{transcript || 'No readable text.'}</pre>
-        <button disabled={busy || !included.length || !structured || Boolean(templateError)} onClick={() => task('Extracting structured fields from reviewed text…', async () => { setFields(null); setFields(await post('extract', { lines: page.lines.map(item => ({ id: item.id, text: edits[item.id]?.text ?? item.text, reviewed: edits[item.id]?.reviewed ?? false })), template })); })}>Extract from {included.length} reviewed lines</button>
-        <p className="small muted">Choose structured fields with Output in the run bar. Only reviewed, included lines reach MedGemma; excluded lines can make fields incomplete.</p>
-        {fields !== null && <pre>{JSON.stringify(fields, null, 2)}</pre>}
+        <label>Field extraction model <select value={model} disabled={busy} onChange={e => setModel(e.target.value)}><option value="qwen">Qwen2.5-VL · text input</option><option value="medgemma">MedGemma · text input</option></select></label>
+        <div className="preset-row"><button disabled={busy || !page.lines.some(item => (edits[item.id]?.text ?? item.text).trim()) || !structured || Boolean(templateError)} onClick={() => extract('draft')}>Extract draft from all lines</button><button disabled={busy || !included.length || !structured || Boolean(templateError)} onClick={() => extract('reviewed')}>Extract from {included.length} reviewed lines</button><button onClick={onShowOutput}>Open Output →</button></div>
+        <p className="small muted">Both models receive text, line IDs and coordinates. Draft mode includes unreviewed OCR. Reviewed mode includes only verified lines. Unsupported values are withheld; matching text still needs field review. Configure fields in Output settings above.</p>
+        {!structured && <p className="small muted">Plain text is available in Output. Enable structured output to extract named fields.</p>}
+        {templateError && <p className="error-text">{templateError}</p>}
+        {fields !== null && <p role="status">Extraction ready in Output.</p>}
       </div><div><h3>Measure recognition quality</h3><p className="small muted">Compare the current OCR predictions, before manual corrections, with a known transcript. Failures remain as unreadable markers. CER/WER can exceed 100% when extra text is produced.</p>
         <label>Ground-truth transcript<textarea rows={4} maxLength={8000} disabled={busy} value={reference} onChange={e => { setReference(e.target.value); setMetrics(null); }} /></label>
         <label>Full-page baseline transcript (optional)<textarea rows={3} maxLength={8000} disabled={busy} value={baseline} onChange={e => { setBaseline(e.target.value); setMetrics(null); }} /></label>

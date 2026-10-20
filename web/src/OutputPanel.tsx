@@ -321,9 +321,9 @@ function AgreementTable({ output, blocks }: { output: AgreementOutput; blocks: B
     <div>
       <p style={{ margin: "0 0 18px", fontSize: 13.5, lineHeight: 1.6, color: colors.textMuted, maxWidth: 680 }}>
         Each column is one model extraction of the same page, differing only in what it read: text
-        from one of two OCR engines, or the photo itself. For every field, each extraction votes for a
-        value or for “not found”. Agreement suggests a reliable field; conflicts are where a clinician
-        would review.
+        from an OCR engine, or the photo itself. For every field, each extraction votes for a
+        value or for “not found”. Agreement can include shared errors. Verify fields against the
+        source, including fields on which the models agree.
       </p>
 
       {output.note && <p style={{ ...captionStyle, color: colors.status.error }}>{output.note}</p>}

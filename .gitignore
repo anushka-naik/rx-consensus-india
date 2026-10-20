@@ -9,3 +9,5 @@ samples/.cache/
 
 .surya-env/
 data/raw/
+
+.paddle-env/

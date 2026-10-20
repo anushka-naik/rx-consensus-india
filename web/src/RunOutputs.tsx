@@ -11,8 +11,8 @@ export function RunOutputs({ state, experiment, blocks, running, onReview, onHis
   const outputBlocks = blocks.filter(b => b.kind === 'ocr' || b.kind === 'extract');
   const available = outputBlocks.filter(b => state.status[b.id] || state.output[b.id]);
   const agreement = agreementFrom(state);
-  return <section id="stress-output" className="lab-card stress-output" aria-label="Stress-test output" aria-live="polite">
-    <div className="section-top"><div><span className="eyebrow">Run output</span><h3>{running ? 'Reading the experiment input…' : experiment ? `Results · ${experiment.page}` : 'Your results appear here'}</h3></div>
+  return <section id="stress-output" className="lab-card stress-output" aria-label="Pipeline output" aria-live="polite">
+    <div className="section-top"><div><span className="eyebrow">Full-page comparison output</span><h3>{running ? 'Reading the experiment input…' : experiment ? `Results · ${experiment.page}` : 'Your results appear here'}</h3></div>
       <div className="preset-row"><button disabled={!agreement?.rows.length} onClick={onReview}>Open evidence & review →</button><button onClick={onHistory}>Experiment history →</button><button disabled={!experiment} onClick={() => downloadJSON(`run-${experiment?.id}.json`, experiment)}>Download this run</button></div>
     </div>
     {experiment && <p className="small muted">{experiment.outputConfig?.structured === false ? 'Plain text' : 'Structured JSON'} · {experiment.seconds.toFixed(1)}s · {experiment.cached} saved steps · run {experiment.id.slice(0, 8)}. Outputs reflect this run’s settings.</p>}

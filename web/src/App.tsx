@@ -9,12 +9,13 @@ import { ExperimentResults } from './ExperimentResults';
 import { OutputSettings } from './OutputSettings';
 import { countTemplateFields, parseTemplate, type OutputField } from './outputFields';
 import { RunOutputs } from './RunOutputs';
+import { LineOutput, type LineOutputSnapshot } from './LineOutput';
 import { SegmentationWorkspace } from './SegmentationWorkspace';
 import { DemoGuide, type DemoStep } from './DemoGuide';
 import { CLEAN, agreementFrom, isDegraded, transformImage, type Experiment, type Perturbation, type Region, type Review } from './experiments';
 
 const EMPTY: GraphState = { status: {}, output: {}, error: {}, cached: {} };
-type Tab = 'pipeline' | 'lab' | 'review' | 'results' | 'segments';
+type Tab = 'pipeline' | 'lab' | 'review' | 'results' | 'segments' | 'output';
 function reduceEvent(prev: GraphState, event: RunEvent): GraphState {
   if (!event.block_id || event.status === 'complete') return prev;
   const id = event.block_id;
@@ -49,7 +50,7 @@ export default function App() {
   const [graph, setGraph] = useState<GraphState>(EMPTY);
   const [running, setRunning] = useState(false);
   const [selectedBlock, setSelectedBlock] = useState<string | null>(null);
-  const [tab, setTab] = useState<Tab>('pipeline');
+  const [tab, setTab] = useState<Tab>('segments');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => window.innerWidth < 1000);
   const [outputSettingsOpen, setOutputSettingsOpen] = useState(false);
   const outputSettingsTrigger = useRef<HTMLButtonElement>(null);
@@ -63,6 +64,7 @@ export default function App() {
   const [retryField, setRetryField] = useState<string | null>(null);
   const stream = useRef<EventSource | null>(null);
   const retryStream = useRef<EventSource | null>(null);
+  const [lineOutput, setLineOutput] = useState<LineOutputSnapshot | null>(null);
   const [segmentationBusy, setSegmentationBusy] = useState(false);
   const [demo, setDemo] = useState(() => {
     if (new URLSearchParams(window.location.search).has('demo')) return true;
@@ -206,7 +208,7 @@ export default function App() {
   const workspaces = [
     ['pipeline', 'Pipeline', '01', '⌘'], ['lab', 'Stress test', '02', '◈'],
     ['review', 'Evidence & review', '03', '◎'], ['results', 'Experiments', '04', '▤'],
-    ['segments', 'Line reading', '05', '☷'],
+    ['segments', 'Line reading', '05', '☷'], ['output', 'Output', '06', '⇥'],
   ] as const;
   const workspaceTitle = workspaces.find(([id]) => id === tab)?.[1];
   return <div className={`app-shell desktop-workspace ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
@@ -232,7 +234,7 @@ export default function App() {
         <div className="workspace-run-actions"><span className="run-status"><span className="live-dot" />{segmentationBusy ? 'Reading lines…' : busy ? `${completedSteps} completed` : active ? `${active.seconds.toFixed(1)}s last run` : 'Ready'}</span>
           {(running || retryRunning) && <button className="stop-waiting" onClick={stopWaiting}>Stop waiting</button>}
           <button ref={outputSettingsTrigger} className={`output-settings-trigger ${templateError ? 'has-error' : ''}`} onClick={() => setOutputSettingsOpen(true)} disabled={busy || !blocks.length} aria-haspopup="dialog"><span aria-hidden>⚙</span><span>{templateError ? 'Fix output fields' : structured ? `Output · ${countTemplateFields(parsedTemplate ?? {})} fields` : 'Output · Plain text'}</span></button>
-          <button className="primary" data-demo="run" onClick={() => run()} disabled={busy || !source || !blocks.length || Boolean(templateError)}>{running ? 'Running…' : 'Run pipeline →'}</button>
+          {tab !== 'segments' && tab !== 'output' && <button className="primary" data-demo="run" onClick={() => run()} disabled={busy || !source || !blocks.length || Boolean(templateError)}>{running ? 'Running…' : 'Run pipeline →'}</button>}
         </div>
       </header>
     {error && <div className="error-banner" role="alert"><span>{error}</span><button onClick={() => setError(null)}>Dismiss</button></div>}
@@ -240,7 +242,11 @@ export default function App() {
       {tab === 'pipeline' && <main className="pipeline-view"><div className="pipeline-toolbar"><div><h2>One page, multiple readings.</h2><p className="muted">Toggle branches, inspect outputs, then test how agreement behaves under stress.</p></div><div className="preset-row" data-demo="presets"><button disabled={busy} onClick={useOcrBranches}>OCR only · Latin + Hindi</button><button disabled={busy} onClick={() => preset(false)}>Latin + vision</button><button disabled={busy} onClick={() => preset(true)}>All reading paths</button><button disabled={!agreement} onClick={() => setTab('review')}>Inspect field evidence →</button></div></div><div className="reader-picker-row"><PhotoReaderPicker label="Read the photo with" readers={photoReaders(blocks)} enabledBlocks={enabled} onSetEnabled={setBlocksEnabled} busy={busy} /><PhotoReaderPicker label="Read the text with" readers={textReaders(blocks)} enabledBlocks={enabled} onSetEnabled={setBlocksEnabled} busy={busy} /></div><div className="graph-canvas" data-demo="graph"><PipelineGraph blocks={visibleBlocks} enabledBlocks={enabled} onToggle={toggle} graphState={graph} onNodeClick={id => { mark('inspect'); setSelectedBlock(id); }} /></div><div className="pipeline-footer"><span>{enabled.size} blocks enabled · {completedSteps} completed</span><span>Review labels and crop retries are recorded in Experiments.</span></div></main>}
       {tab === 'lab' && <main className="workspace-content"><ExperimentLab source={source} settings={settings} onChange={setSettings} running={busy} runDisabled={Boolean(templateError)} onRun={() => run()} onBaseline={() => { setSettings(CLEAN); run(CLEAN); }} results={<RunOutputs state={graph} experiment={active} blocks={blocks} running={running} onReview={() => setTab('review')} onHistory={() => setTab('results')} onUseOcr={useOcrBranches} onBaseline={isDegraded(settings) && source && !templateError ? () => { setSettings(CLEAN); run(CLEAN); } : undefined} />} /></main>}
       {tab === 'review' && <main className="workspace-content">{active?.outputConfig?.structured === false ? <div className="lab-card empty-state"><h2>This run produced plain text.</h2><p>Field agreement and field review are available for structured JSON runs.</p><button onClick={() => setTab('lab')}>View plain text results →</button></div> : <ReviewWorkspace state={graph} blocks={blocks} experiment={active} threshold={threshold} onThreshold={setThreshold} onReview={review} onRetry={retry} retryState={retryGraph} retryRunning={retryRunning} retryField={retryField} />}</main>}
-      <main className="workspace-content" style={{ display: tab === 'segments' ? undefined : 'none' }}><SegmentationWorkspace source={source} sourceName={file?.name ?? sample ?? 'Page'} settings={settings} structured={structured} template={parsedTemplate} templateError={templateError} busy={busy} onBusy={value => { if (value) mark('lines'); setSegmentationBusy(value); }} /></main>
+      <main className="workspace-content" style={{ display: tab === 'segments' ? undefined : 'none' }}><SegmentationWorkspace source={source} sourceName={file?.name ?? sample ?? 'Page'} settings={settings} structured={structured} template={parsedTemplate} templateError={templateError} busy={busy} onOutput={setLineOutput} onShowOutput={() => setTab('output')} onBusy={value => { if (value) mark('lines'); setSegmentationBusy(value); }} /></main>
+      {tab === 'output' && <main className="workspace-content">
+        <LineOutput output={lineOutput} onRead={() => setTab('segments')} />
+        <RunOutputs state={graph} experiment={active} blocks={blocks} running={running} onReview={() => setTab('review')} onHistory={() => setTab('results')} onUseOcr={useOcrBranches} />
+      </main>}
       {tab === 'results' && <main className="workspace-content" data-demo="results"><ExperimentResults experiments={experiments} active={active} /></main>}
     </>}
     </div>

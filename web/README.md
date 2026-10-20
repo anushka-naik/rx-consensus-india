@@ -127,3 +127,24 @@ Workspace navigation, the page picker/upload, saved-result preference, and the g
 Field-builder logic checks: `node --experimental-strip-types --test web/tests/outputFields.test.ts` (Node with TypeScript stripping support). The builder produces the same JSON example-template contract consumed by the API; no backend schema migration is needed.
 
 The latest multi-engine update also adds **Surya** and **PaddleOCR** under **Pipeline → Read the text with**, along with page overlays in block outputs and conflict diagnosis in agreement results. These are full-page OCR branches; the separate Line reading workspace retains its EasyOCR/docTR choices. PaddleOCR needs its `paddleocr`/Paddle runtime packages, and Surya runs through a separate `.surya-env` environment as described by `src/pipeline/ocr_surya.py`. Merging these branches does not install their environments or model weights.
+
+### Installing optional OCR runtimes locally
+
+Both OCR runtimes can use isolated Python 3.11 environments in the worktree:
+
+```sh
+python3.11 -m venv .surya-env
+.surya-env/bin/python -m pip install -r requirements-surya.txt
+python3.11 -m venv .paddle-env
+.paddle-env/bin/python -m pip install -r requirements-paddle.txt
+```
+
+The API uses `.paddle-env/bin/python` automatically when present; otherwise PaddleOCR retains its in-process import path. Both workers retain loaded models between requests. The Paddle worker consumes its prediction iterator inside the isolated process and returns the same text/region evidence as the other OCR engines. Restart the API after installing these runtimes. Their initial model loads may download weights into the standard local model caches. The environments are ignored by Git, and the app's base `.venv` packages do not need to be changed.
+
+### Line-first extraction and Output
+
+The workspace opens on **Line reading**. Detect/read lines, inspect their order and crops, then choose Qwen or MedGemma for **text-only** field extraction. **Extract draft from all lines** includes unreviewed OCR; **Extract from reviewed lines** includes only explicitly verified, nonempty lines. Both send ordered text, line IDs and original-image boxes, without a full-page image. The existing full-page pipeline remains a separate comparison.
+
+**Output** shows the current line transcript, extraction and full-page comparison outputs. Line edits, crop retries, reordering and new reads invalidate the line extraction. Each extraction records its model, template, input lines, review policy and inference attempts; downloads retain that snapshot. Structured output off leaves the transcript available.
+
+Extracted scalar values must occur in the source text (case, digit-script and separator normalization). Unsupported values become null, with the original proposal retained in source-support details. Boolean interpretations are withheld. A source occurrence does **not** validate the OCR or the field assignment; incorrect OCR can still produce a matching value. No automatic translation or date repair is applied to line-first extraction. Evaluate recognition against a reference transcript rather than treating model agreement as accuracy.

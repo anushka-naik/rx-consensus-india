@@ -54,6 +54,14 @@ def _drug_key(name: str) -> str:
     return core or name
 
 
+# Words that describe a condition or a reading without naming it, so
+# "Penicillin allergy" and "Allergy to penicillin" name the same thing.
+_GENERIC_WORDS = {
+    "a", "an", "the", "of", "to", "for", "with", "and", "or", "in", "on", "at", "by", "is",
+    "allergy", "allergic", "reaction", "temperature", "temp", "blood", "pressure", "mmhg", "bpm",
+}
+
+
 def _same(a: str, b: str) -> bool:
     na, nb = _norm(a), _norm(b)
     if na == nb:
@@ -61,6 +69,22 @@ def _same(a: str, b: str) -> bool:
     if re.findall(r"\d+", na) != re.findall(r"\d+", nb):
         return False
     return fuzz.ratio(na, nb) >= FUZZY_THRESHOLD
+
+
+def _content_words(value: str) -> set[str]:
+    return {w for w in _norm(value).split() if w not in _GENERIC_WORDS}
+
+
+def _same_content(a: str, b: str) -> bool:
+    """Same item if it is the same, or if one names a subset of the other's
+    content words (with the subset containing a real word, not just a number)."""
+    if _same(a, b):
+        return True
+    wa, wb = _content_words(a), _content_words(b)
+    small, large = (wa, wb) if len(wa) <= len(wb) else (wb, wa)
+    if not small or not small <= large:
+        return False
+    return small == large or any(len(w) >= 3 and not w.isdigit() for w in small)
 
 
 def _as_str(value) -> str | None:
@@ -95,16 +119,15 @@ def _as_med_list(value) -> list[dict]:
 
 
 class _Clusters:
-    """Groups strings that _same() considers equal; each cluster is
-    represented by its most common original spelling (first seen wins
-    ties)."""
+    """Groups strings that name the same item; each cluster is represented by
+    its most common original spelling (first seen wins ties)."""
 
     def __init__(self) -> None:
         self._members: list[list[str]] = []
 
     def add(self, value: str) -> int:
         for i, members in enumerate(self._members):
-            if _same(members[0], value):
+            if _same_content(members[0], value):
                 members.append(value)
                 return i
         self._members.append([value])
@@ -112,7 +135,7 @@ class _Clusters:
 
     def find(self, value: str) -> int | None:
         for i, members in enumerate(self._members):
-            if _same(members[0], value):
+            if _same_content(members[0], value):
                 return i
         return None
 

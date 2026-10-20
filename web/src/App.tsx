@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { fetchBlocks, fetchOutputOptions, fetchSamples, startRun, streamEvents, type BlockMeta, type RunEvent, type RunInput, type SampleMeta, type OutputConfig, type OutputPreset } from './api';
 import { PipelineGraph, defaultEnabledBlocks, type GraphState } from './PipelineGraph';
-import { PhotoReaderPicker } from './PhotoReaderPicker';
+import { PhotoReaderPicker, photoReaders, textReaders } from './PhotoReaderPicker';
 import { OutputPanel } from './OutputPanel';
 import { ExperimentLab } from './ExperimentLab';
 import { ReviewWorkspace } from './ReviewWorkspace';
@@ -103,7 +103,8 @@ export default function App() {
   }
   function preset(all: boolean) {
     mark('preset');
-    setEnabled(new Set(blocks.filter(b => all || !['ocr_easyocr_hindi', 'extract_medgemma_text_easyocr', 'translate_text_easyocr'].includes(b.id)).map(b => b.id)));
+    const nonLatin = new Set(textReaders(blocks).filter(reader => reader.id !== 'ocr_doctr').flatMap(reader => reader.blockIds));
+    setEnabled(new Set(blocks.filter(block => all || !nonLatin.has(block.id)).map(block => block.id)));
   }
   async function execute(input: RunInput, p: Perturbation, outputConfig: OutputConfig, retry?: { parent: string; field: string; region: Region }) {
     const startedAt = new Date().toISOString(); const start = performance.now();
@@ -180,7 +181,7 @@ export default function App() {
       doThis: 'Choose a sample from the Page dropdown, or upload a photo of a prescription.',
       say: 'This is a photographed handwritten clinical record. The goal is to turn it into structured fields.' },
     { id: 'preset', tab: 'pipeline', target: 'presets', title: 'Choose reading paths', done: demoMarks.has('preset'),
-      doThis: 'Click "All reading paths" to enable both OCR paths and all registered photo readers.',
+      doThis: 'Click "All reading paths" to enable all registered OCR and photo readers.',
       say: 'Each path reads the page independently. Comparing them tells us where the reading is uncertain.' },
     { id: 'run', tab: 'pipeline', target: 'run', title: 'Run the pipeline', done: fullRuns.length > 0,
       doThis: running ? 'Running. Watch the blocks light up as each stage finishes (cached pages take seconds).' : 'Click "Run pipeline →". Keep "Use saved results" on for a fast, cached replay.',
@@ -236,7 +237,7 @@ export default function App() {
       </header>
     {error && <div className="error-banner" role="alert"><span>{error}</span><button onClick={() => setError(null)}>Dismiss</button></div>}
     {!blocks.length ? <main className="empty-state"><h2>{error ? 'Pipeline unavailable' : 'Connecting to the pipeline…'}</h2><p className="muted">Start the API on port 8000 and reload to connect.</p><button onClick={() => window.location.reload()}>Reload</button></main> : <>
-      {tab === 'pipeline' && <main className="pipeline-view"><div className="pipeline-toolbar"><div><h2>One page, multiple readings.</h2><p className="muted">Toggle branches, inspect outputs, then test how agreement behaves under stress.</p></div><div className="preset-row" data-demo="presets"><button disabled={busy} onClick={useOcrBranches}>OCR only · Latin + Hindi</button><button disabled={busy} onClick={() => preset(false)}>Latin + vision</button><button disabled={busy} onClick={() => preset(true)}>All reading paths</button><button disabled={!agreement} onClick={() => setTab('review')}>Inspect field evidence →</button></div></div><PhotoReaderPicker blocks={blocks} enabledBlocks={enabled} onSetEnabled={setBlocksEnabled} busy={busy} /><div className="graph-canvas" data-demo="graph"><PipelineGraph blocks={visibleBlocks} enabledBlocks={enabled} onToggle={toggle} graphState={graph} onNodeClick={id => { mark('inspect'); setSelectedBlock(id); }} /></div><div className="pipeline-footer"><span>{enabled.size} blocks enabled · {completedSteps} completed</span><span>Review labels and crop retries are recorded in Experiments.</span></div></main>}
+      {tab === 'pipeline' && <main className="pipeline-view"><div className="pipeline-toolbar"><div><h2>One page, multiple readings.</h2><p className="muted">Toggle branches, inspect outputs, then test how agreement behaves under stress.</p></div><div className="preset-row" data-demo="presets"><button disabled={busy} onClick={useOcrBranches}>OCR only · Latin + Hindi</button><button disabled={busy} onClick={() => preset(false)}>Latin + vision</button><button disabled={busy} onClick={() => preset(true)}>All reading paths</button><button disabled={!agreement} onClick={() => setTab('review')}>Inspect field evidence →</button></div></div><div className="reader-picker-row"><PhotoReaderPicker label="Read the photo with" readers={photoReaders(blocks)} enabledBlocks={enabled} onSetEnabled={setBlocksEnabled} busy={busy} /><PhotoReaderPicker label="Read the text with" readers={textReaders(blocks)} enabledBlocks={enabled} onSetEnabled={setBlocksEnabled} busy={busy} /></div><div className="graph-canvas" data-demo="graph"><PipelineGraph blocks={visibleBlocks} enabledBlocks={enabled} onToggle={toggle} graphState={graph} onNodeClick={id => { mark('inspect'); setSelectedBlock(id); }} /></div><div className="pipeline-footer"><span>{enabled.size} blocks enabled · {completedSteps} completed</span><span>Review labels and crop retries are recorded in Experiments.</span></div></main>}
       {tab === 'lab' && <main className="workspace-content"><ExperimentLab source={source} settings={settings} onChange={setSettings} running={busy} runDisabled={Boolean(templateError)} onRun={() => run()} onBaseline={() => { setSettings(CLEAN); run(CLEAN); }} results={<RunOutputs state={graph} experiment={active} blocks={blocks} running={running} onReview={() => setTab('review')} onHistory={() => setTab('results')} onUseOcr={useOcrBranches} onBaseline={isDegraded(settings) && source && !templateError ? () => { setSettings(CLEAN); run(CLEAN); } : undefined} />} /></main>}
       {tab === 'review' && <main className="workspace-content">{active?.outputConfig?.structured === false ? <div className="lab-card empty-state"><h2>This run produced plain text.</h2><p>Field agreement and field review are available for structured JSON runs.</p><button onClick={() => setTab('lab')}>View plain text results →</button></div> : <ReviewWorkspace state={graph} blocks={blocks} experiment={active} threshold={threshold} onThreshold={setThreshold} onReview={review} onRetry={retry} retryState={retryGraph} retryRunning={retryRunning} retryField={retryField} />}</main>}
       <main className="workspace-content" style={{ display: tab === 'segments' ? undefined : 'none' }}><SegmentationWorkspace source={source} sourceName={file?.name ?? sample ?? 'Page'} settings={settings} structured={structured} template={parsedTemplate} templateError={templateError} busy={busy} onBusy={value => { if (value) mark('lines'); setSegmentationBusy(value); }} /></main>

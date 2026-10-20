@@ -29,7 +29,7 @@ def main() -> int:
         browser = p.chromium.launch()
         page = browser.new_page(viewport={"width": 1600, "height": 950})
         page.goto("http://localhost:5173/")
-        expect(page.get_by_role("group", name="Photo readers")).to_be_visible(timeout=20000)
+        expect(page.get_by_role("group", name="Read the photo with")).to_be_visible(timeout=20000)
 
         for name in ("MedGemma",):
             expect(page.get_by_role("button", name=name, exact=True)).to_have_attribute("aria-pressed", "true")
@@ -45,7 +45,7 @@ def main() -> int:
         page.screenshot(path=str(OUT / "picker_qwen_only_agreement.png"))
         page.get_by_role("button", name="Close").click()
 
-        page.get_by_role("group", name="Photo readers").get_by_role("button", name="All", exact=True).click()
+        page.get_by_role("group", name="Read the photo with").get_by_role("button", name="All", exact=True).click()
         expect(page.get_by_role("button", name="All", exact=True)).to_have_attribute("aria-pressed", "true")
         run_pipeline(page)
         open_agreement(page)

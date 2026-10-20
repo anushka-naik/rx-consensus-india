@@ -36,6 +36,20 @@ export interface SampleMeta {
 
 export type AgreementLevel = "agree" | "majority" | "conflict";
 
+export interface OcrRegion {
+  bbox: [number, number][];
+  text: string;
+  confidence: number;
+}
+
+export interface Diagnosis {
+  cause: string;
+  label: string;
+  explanation: string;
+  detail: string;
+  outlier: string | null;
+}
+
 export interface AgreementRow {
   field: string;
   values: Record<string, string | null>;
@@ -45,6 +59,7 @@ export interface AgreementRow {
   n: number;
   level: AgreementLevel;
   entropy: number;
+  diagnosis?: Diagnosis;
 }
 
 export interface AgreementOutput {
@@ -57,6 +72,8 @@ export interface AgreementOutput {
   before_translation?: AgreementSummary;
   /** Per source: whether its fields were actually translated (vs. already English / failed). */
   translated?: Record<string, boolean>;
+  /** Number of disagreeing fields per cause (see conflict_diagnosis.py). */
+  diagnosis_summary?: Record<string, number>;
 }
 
 export interface AgreementSummary {

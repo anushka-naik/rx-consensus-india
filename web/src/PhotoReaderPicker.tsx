@@ -3,13 +3,14 @@ import type { BlockMeta } from "./api";
 import { colors, fonts } from "./theme";
 
 interface Props {
-  blocks: BlockMeta[];
+  label: string;
+  readers: Reader[];
   enabledBlocks: Set<string>;
   onSetEnabled: (blockIds: string[], enabled: boolean) => void;
   busy: boolean;
 }
 
-interface Reader {
+export interface Reader {
   id: string;
   label: string;
   blockIds: string[];
@@ -18,7 +19,7 @@ interface Reader {
 /** A photo reader is an extraction block that reads the page image itself
  * (it depends on the conditioning step), paired with the translation block
  * that cleans up its output. Nothing here names a specific model. */
-function photoReaders(blocks: BlockMeta[]): Reader[] {
+export function photoReaders(blocks: BlockMeta[]): Reader[] {
   return blocks
     .filter((b) => b.kind === "extract" && b.depends_on.includes("condition"))
     .map((extract) => {
@@ -31,15 +32,30 @@ function photoReaders(blocks: BlockMeta[]): Reader[] {
     });
 }
 
-export function PhotoReaderPicker({ blocks, enabledBlocks, onSetEnabled, busy }: Props) {
-  const readers = photoReaders(blocks);
+/** A text reader is a text-recognition (OCR) block, with the extraction and
+ * translation steps that consume its text. */
+export function textReaders(blocks: BlockMeta[]): Reader[] {
+  return blocks
+    .filter((b) => b.kind === "ocr" && b.id !== "condition")
+    .map((ocr) => {
+      const extract = blocks.find((b) => b.kind === "extract" && b.depends_on.includes(ocr.id));
+      const translate = extract && blocks.find((b) => b.kind === "translate" && b.depends_on.includes(extract.id));
+      return {
+        id: ocr.id,
+        label: extract?.short_label ?? ocr.label,
+        blockIds: [ocr.id, ...(extract ? [extract.id] : []), ...(translate ? [translate.id] : [])],
+      };
+    });
+}
+
+export function PhotoReaderPicker({ label, readers, enabledBlocks, onSetEnabled, busy }: Props) {
   if (readers.length === 0) return null;
   const selected = readers.filter((r) => enabledBlocks.has(r.id)).length;
   const allSelected = selected === readers.length;
 
   return (
-    <div style={barStyle} role="group" aria-label="Photo readers">
-      <span style={{ fontSize: 13, fontWeight: 600 }}>Read the photo with</span>
+    <div style={barStyle} role="group" aria-label={label}>
+      <span style={{ fontSize: 13, fontWeight: 600 }}>{label}</span>
       {readers.map((r) => {
         const on = enabledBlocks.has(r.id);
         return (

@@ -58,6 +58,10 @@ step compares like with like. Extractions already in English pass
 through without a model call. The agreement panel shows the summary
 before vs. after translation.
 
+## Guided demo mode
+
+Click **Guided demo** in the header (or open `http://localhost:5173/?demo`) for a presenter checklist. Each step puts a pulsing numbered label on the control to use next, and says what to click (**Do**) and what to explain (**Say**). Steps tick themselves off when you actually do them (pick a page, choose paths, run, inspect a block, stress test, review a field, open Experiments, optionally read lines). Use **Skip step** to move on without doing one. If the next step is on another tab, that tab is labelled first. The toggle is remembered per browser; the checklist can be collapsed by clicking its title.
+
 ## Experimental workbench
 
 A synthetic **printed** prescription is included in `samples/demo/synthetic_printed_smoke_test.png` for exercising the UI. It comes from `scripts/make_placeholder_sample.py` and does not establish handwriting accuracy.

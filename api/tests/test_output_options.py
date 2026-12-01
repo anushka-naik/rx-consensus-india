@@ -196,3 +196,21 @@ def test_api_loop_failure_keeps_ocr_and_does_not_cache_partial_reading(client, m
     assert 'output' not in error
     assert not list((tmp_path / 'cache').glob('**/extract_medgemma_image.pkl'))
     assert result[-1] == {'status': 'complete'}
+
+
+def test_extraction_prompts_carry_the_clinical_reading_rules():
+    from pipeline.extraction_medgemma import CLINICAL_READING_RULES, _output_prompt, photo_output_prompt
+    for prompt in (_output_prompt(None, False), _output_prompt(None, True),
+                   _output_prompt(DEFAULT_TEMPLATE, True), photo_output_prompt(DEFAULT_TEMPLATE)):
+        assert CLINICAL_READING_RULES in prompt
+    assert "doctor" in CLINICAL_READING_RULES and "mcg is not mg" in CLINICAL_READING_RULES
+
+
+def test_ocr_results_are_shared_across_output_templates(tmp_path):
+    a = BlockCache(tmp_path, "image", variant=output_cache_key(True, {"name": None}))
+    b = BlockCache(tmp_path, "image", variant=output_cache_key(True, {"age": None}))
+    for block in ("condition", "ocr_doctr", "ocr_paddle_devanagari", "ocr_surya_devanagari"):
+        a.save(block, {"text": "x"})
+        assert b.load(block) == {"text": "x"}
+    a.save("extract_medgemma_image", {"fields": {}})
+    assert b.load("extract_medgemma_image") is None

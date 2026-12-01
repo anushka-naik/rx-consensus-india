@@ -1,0 +1,45 @@
+{
+  "scenario": "All-English printed page (easy case: readers should mostly agree)",
+  "patient": {
+    "name": "Aarav Sharma",
+    "age": "17 years"
+  },
+  "conditions": [
+    "Acute Pharyngitis",
+    "Fever"
+  ],
+  "medications": [
+    {
+      "name": "Paracetamol 500 mg",
+      "dose": "1 tablet",
+      "frequency": "1-0-1"
+    },
+    {
+      "name": "Azithromycin 250 mg",
+      "dose": "1 tablet",
+      "frequency": "OD"
+    },
+    {
+      "name": "Cetirizine 10 mg",
+      "dose": "1 tablet",
+      "frequency": "OD"
+    },
+    {
+      "name": "Cough Syrup",
+      "dose": "5 mL",
+      "frequency": "BD"
+    }
+  ],
+  "vitals": {
+    "bp": "110/70 mmHg",
+    "pulse": "92/min",
+    "other": [
+      "Temperature: 100.2 °F",
+      "SpO2: 99%",
+      "Weight: 58 kg"
+    ]
+  },
+  "allergies": [
+    "None known"
+  ]
+}

@@ -1,0 +1,46 @@
+{
+  "scenario": "Hindi letterhead and frequencies, English medicine names",
+  "patient": {
+    "name": "Rajesh Kumar Sharma",
+    "age": "56 years"
+  },
+  "conditions": [
+    "Hypertension",
+    "Type 2 Diabetes",
+    "Hyperlipidemia"
+  ],
+  "medications": [
+    {
+      "name": "Amlodipine 5 mg",
+      "dose": "1 tablet",
+      "frequency": "Once in the morning"
+    },
+    {
+      "name": "Metformin 500 mg",
+      "dose": "1 tablet",
+      "frequency": "Morning and evening"
+    },
+    {
+      "name": "Atorvastatin 10 mg",
+      "dose": "1 tablet",
+      "frequency": "Once at night"
+    },
+    {
+      "name": "Pantoprazole 40 mg",
+      "dose": "1 tablet",
+      "frequency": "Morning on an empty stomach"
+    }
+  ],
+  "vitals": {
+    "bp": "148/92 mmHg",
+    "pulse": "78/min",
+    "other": [
+      "Temperature: 98.4 °F",
+      "SpO2: 98%",
+      "Weight: 76 kg"
+    ]
+  },
+  "allergies": [
+    "Penicillin"
+  ]
+}

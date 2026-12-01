@@ -1,0 +1,57 @@
+{
+  "scenario": "Dense numbers: decimals, units, insulin, syrup, 1-0-1 style frequencies",
+  "patient": {
+    "name": "Mr. Rajesh Kumar Singh",
+    "age": "58 years"
+  },
+  "conditions": [
+    "Type 2 Diabetes Mellitus",
+    "Hypertension",
+    "Upper Respiratory Tract Infection (URTI)"
+  ],
+  "medications": [
+    {
+      "name": "Metformin",
+      "dose": "500 mg",
+      "frequency": "1-0-1"
+    },
+    {
+      "name": "Amlodipine",
+      "dose": "2.5 mg",
+      "frequency": "0-0-1"
+    },
+    {
+      "name": "Glimepiride",
+      "dose": "0.5 mg",
+      "frequency": "1-0-0"
+    },
+    {
+      "name": "Insulin Glargine",
+      "dose": "10 units",
+      "frequency": "0-0-1"
+    },
+    {
+      "name": "Cough Relief Syrup",
+      "dose": "1 tsp (5 mL)",
+      "frequency": "1-0-1"
+    },
+    {
+      "name": "Pantoprazole",
+      "dose": "1/2 tablet (20 mg)",
+      "frequency": "SOS"
+    }
+  ],
+  "vitals": {
+    "bp": "138/86 mmHg",
+    "pulse": "92/min",
+    "other": [
+      "Temperature: 99.1 °F",
+      "SpO2: 97%",
+      "Weight: 72 kg",
+      "RBS: 186 mg/dL"
+    ]
+  },
+  "allergies": [
+    "None known"
+  ]
+}

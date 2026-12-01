@@ -1,0 +1,52 @@
+{
+  "scenario": "Look-alike drug names, mcg vs mg, a weekly drug (Methotrexate)",
+  "patient": {
+    "name": "Mr. Sandeep Sharma",
+    "age": "56 years"
+  },
+  "conditions": [
+    "Rheumatoid Arthritis (RA)",
+    "Type 2 Diabetes Mellitus",
+    "Hypothyroidism",
+    "Hypertension"
+  ],
+  "medications": [
+    {
+      "name": "Metformin",
+      "dose": "500 mg",
+      "frequency": "Twice a day"
+    },
+    {
+      "name": "Methotrexate",
+      "dose": "7.5 mg",
+      "frequency": "Once a week"
+    },
+    {
+      "name": "Thyronorm (Levothyroxine)",
+      "dose": "50 mcg",
+      "frequency": "Morning on an empty stomach"
+    },
+    {
+      "name": "Losartan",
+      "dose": "50 mg",
+      "frequency": "Once a day"
+    },
+    {
+      "name": "Glimepiride",
+      "dose": "1 mg",
+      "frequency": "Once a day"
+    }
+  ],
+  "vitals": {
+    "bp": "138/86 mmHg",
+    "pulse": "88/min",
+    "other": [
+      "Temperature: 99.1 °F",
+      "SpO2: 97%",
+      "Weight: 72 kg"
+    ]
+  },
+  "allergies": [
+    "No known drug allergy (NKDA)"
+  ]
+}

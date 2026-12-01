@@ -1,0 +1,46 @@
+{
+  "scenario": "Fully Devanagari page, including Devanagari numerals (hard case)",
+  "notes": "On the page as rendered, the BP and temperature digits use the same glyph as the day in the date (१८ = 18), so the pixels read 140/10 and 18.4 °F. This key records the intended 140/90 and 98.4 °F.",
+  "patient": {
+    "name": "Mrs. Sunita Patil",
+    "age": "58 years"
+  },
+  "conditions": [
+    "Diabetes",
+    "Hypertension",
+    "Acidity (Gastritis)"
+  ],
+  "medications": [
+    {
+      "name": "Metformin 500 mg",
+      "dose": "500 mg",
+      "frequency": "Twice a day"
+    },
+    {
+      "name": "Amlodipine 5 mg",
+      "dose": "5 mg",
+      "frequency": "Once a day"
+    },
+    {
+      "name": "Pantoprazole 40 mg",
+      "dose": "40 mg",
+      "frequency": "Once a day"
+    },
+    {
+      "name": "Paracetamol 650 mg",
+      "dose": "650 mg",
+      "frequency": "As needed"
+    }
+  ],
+  "vitals": {
+    "bp": "140/90 mmHg",
+    "pulse": "78/min",
+    "other": [
+      "Temperature: 98.4 °F",
+      "Weight: 68 kg"
+    ]
+  },
+  "allergies": [
+    "Sulfa drugs"
+  ]
+}

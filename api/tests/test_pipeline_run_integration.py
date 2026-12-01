@@ -96,6 +96,26 @@ def test_rejects_non_image_upload(client: TestClient):
     assert response.status_code == 400
 
 
+def test_rejects_corrupt_image_upload(client: TestClient):
+    response = client.post(
+        "/api/pipeline/run",
+        files={"image": ("page.png", b"\x89PNG not really", "image/png")},
+        data={"enabled_blocks": json.dumps(["condition"])},
+    )
+    assert response.status_code == 400
+
+
+def test_rejects_oversized_upload(client: TestClient, monkeypatch):
+    import api.main
+    monkeypatch.setattr(api.main, "MAX_UPLOAD_BYTES", 1000)
+    response = client.post(
+        "/api/pipeline/run",
+        files={"image": ("page.png", SAMPLE_IMAGE.read_bytes(), "image/png")},
+        data={"enabled_blocks": json.dumps(["condition"])},
+    )
+    assert response.status_code == 413
+
+
 def _write_sample(client_tmp: Path) -> None:
     samples = client_tmp / "samples"
     samples.mkdir()

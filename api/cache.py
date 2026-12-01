@@ -7,9 +7,9 @@ Raw results (including numpy arrays) are pickled, since downstream
 blocks need them, not just the JSON-safe public form.
 
 Output variants (mode and template) have separate extraction/translation
-namespaces while conditioning and OCR are shared. There is no automatic
-code/prompt invalidation: if pipeline code or prompts change,
-re-run with the cache's read disabled (the UI's "Use cached results"
+namespaces while conditioning and OCR are shared. Entries live under
+v<CACHE_VERSION>/; bump CACHE_VERSION when a code or prompt change makes
+earlier results wrong. For smaller changes, re-run with the cache's read disabled (the UI's "Use cached results"
 toggle, or the prewarm script's --refresh) to overwrite stale entries.
 Only local, self-written files are ever unpickled.
 """
@@ -27,6 +27,14 @@ DEFAULT_CACHE_DIR = Path(__file__).resolve().parent.parent / "samples" / ".cache
 # visibly flows block-by-block during a cached demo run.
 DEFAULT_REPLAY_DELAY = 0.35
 
+# Bump when a change makes earlier cached results wrong (conditioning,
+# OCR, prompts, translation). Old entries are then ignored, not replayed.
+#   2: deskew no longer turns pages sideways (OpenCV 4.5 minAreaRect change);
+#      drug lexicon synonyms and suggestion-only weak matches.
+#   3: clinical glossary (Devanagari digits, sig phrases) before and after
+#      translation; frequency-vs-quantity rule in the extraction prompt.
+CACHE_VERSION = 3
+
 
 def image_key(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()[:16]
@@ -40,9 +48,17 @@ class BlockCache:
     replay_delay: float = DEFAULT_REPLAY_DELAY
     variant: str = ""
 
+    @staticmethod
+    def _shared(block_id: str) -> bool:
+        """Conditioning and OCR do not depend on the output template."""
+        return block_id == "condition" or block_id.startswith("ocr_")
+
+    def _dir(self) -> Path:
+        return Path(self.root) / f"v{CACHE_VERSION}" / self.key
+
     def _path(self, block_id: str) -> Path:
-        directory = Path(self.root) / self.key
-        if self.variant and block_id not in {"condition", "ocr_doctr", "ocr_easyocr_hindi"}:
+        directory = self._dir()
+        if self.variant and not self._shared(block_id):
             directory /= f"output-{self.variant}"
         return directory / f"{block_id}.pkl"
 
@@ -64,11 +80,11 @@ class BlockCache:
         tmp.replace(path)
 
     def cached_blocks(self) -> list[str]:
-        directory = Path(self.root) / self.key
+        directory = self._dir()
         if not directory.exists():
             return []
         paths = list(directory.glob("*.pkl"))
         if self.variant:
-            paths = [p for p in paths if p.stem in {"condition", "ocr_doctr", "ocr_easyocr_hindi"}]
+            paths = [p for p in paths if self._shared(p.stem)]
             paths.extend((directory / f"output-{self.variant}").glob("*.pkl"))
         return sorted(p.stem for p in paths)

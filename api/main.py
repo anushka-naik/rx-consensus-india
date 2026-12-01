@@ -9,6 +9,8 @@ import json
 import tempfile
 from pathlib import Path
 
+import cv2
+import numpy as np
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 
@@ -20,9 +22,14 @@ from api.graph import execute_run
 from api.run_state import create_run, get_run
 
 from api.segmentation import router as segmentation_router
+from api.benchmark import pairwise_agreement, run_benchmark
+from pipeline.evaluation import evaluate
+from pydantic import BaseModel
 
 app = FastAPI(title="Pipeline demo API")
 app.include_router(segmentation_router)
+
+MAX_UPLOAD_BYTES = 20_000_000
 
 ALLOWED_CONTENT_TYPES = {"image/png", "image/jpeg"}
 SAMPLE_SUFFIXES = {".png", ".jpg", ".jpeg"}
@@ -67,14 +74,71 @@ def list_samples() -> list[dict]:
     out = []
     for name, path in _sample_paths().items():
         cached = BlockCache(cache_mod.DEFAULT_CACHE_DIR, image_key(path.read_bytes()), variant=output_cache_key(True, DEFAULT_TEMPLATE)).cached_blocks()
+        truth = _truth(name)
         out.append(
             {
                 "name": name,
                 "cached_blocks": len(set(cached) & set(cacheable)),
                 "total_blocks": len(cacheable),
+                "has_truth": truth is not None,
+                "scenario": (truth or {}).get("scenario"),
             }
         )
     return out
+
+
+def _truth(name: str) -> dict | None:
+    """The hand-written answer key for a sample: <stem>.truth.json beside it."""
+    path = _sample_paths().get(name)
+    if path is None:
+        return None
+    key = path.with_name(f"{path.stem}.truth.json")
+    return json.loads(key.read_text(encoding="utf-8")) if key.exists() else None
+
+
+@app.get("/api/samples/{name}/truth")
+def sample_truth(name: str) -> dict:
+    truth = _truth(name)
+    if truth is None:
+        raise HTTPException(404, "no answer key for this sample")
+    return truth
+
+
+class AnalysisRequest(BaseModel):
+    records: dict[str, dict | None]
+    rows: list[dict]
+    sample: str | None = None
+
+
+@app.post("/api/analysis")
+def analysis(request: AnalysisRequest) -> dict:
+    """Reader-vs-reader agreement for a run, plus accuracy against the
+    sample's answer key when it has one."""
+    truth = _truth(request.sample) if request.sample else None
+    return {
+        "pairwise": pairwise_agreement(request.rows, list(request.records)),
+        "evaluation": evaluate(request.records, request.rows, truth) if truth else None,
+        "truth": truth,
+    }
+
+
+@app.get("/api/benchmark")
+def benchmark() -> dict:
+    """Accuracy over every sample with an answer key, from cached results.
+    Samples whose readings are not all cached are listed, not guessed."""
+    return run_benchmark({name: (path, _truth(name)) for name, path in _sample_paths().items() if _truth(name)})
+
+
+HINDI_HW_RESULTS = Path(__file__).resolve().parent.parent / "data" / "benchmarks" / "hindi_hw_results.json"
+
+
+@app.get("/api/benchmarks/hindi-hw")
+def hindi_hw_benchmark() -> dict:
+    """Precomputed results on public handwritten-Hindi data
+    (scripts/run_hindi_hw_benchmark.py). Read from disk; nothing runs here."""
+    if not HINDI_HW_RESULTS.exists():
+        raise HTTPException(404, "Not computed yet. Run scripts/run_hindi_hw_benchmark.py prepare, run, score.")
+    return json.loads(HINDI_HW_RESULTS.read_text(encoding="utf-8"))
 
 
 @app.get("/api/samples/{name}/image")
@@ -129,9 +193,13 @@ async def start_run(
     else:
         if image.content_type not in ALLOWED_CONTENT_TYPES:
             raise HTTPException(400, f"unsupported content type: {image.content_type}")
-        data = await image.read()
+        data = await image.read(MAX_UPLOAD_BYTES + 1)
         if not data:
             raise HTTPException(400, "empty file")
+        if len(data) > MAX_UPLOAD_BYTES:
+            raise HTTPException(413, "Use an image smaller than 20 MB.")
+        if cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_UNCHANGED) is None:
+            raise HTTPException(400, "Could not decode the image; upload a PNG or JPEG.")
         suffix = Path(image.filename or "upload.png").suffix or ".png"
 
     tmp = tempfile.NamedTemporaryFile(suffix=suffix, delete=False)

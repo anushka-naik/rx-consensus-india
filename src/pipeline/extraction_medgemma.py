@@ -30,6 +30,21 @@ from pipeline.ollama_client import DEFAULT_TIMEOUT, MODEL, OLLAMA_URL, chat
 
 from pipeline.output_templates import template_schema, validation_error
 
+# Failure modes seen on real pages: the doctor's name (printed on the
+# letterhead, signature and stamp) returned as the patient's, "50 mcg"
+# returned as "50 mg", and table rows dropped.
+CLINICAL_READING_RULES = (
+    "Rules for clinical records: "
+    "The patient is the person the record is about, usually written after a label such as "
+    "Name / Patient / रोगी का नाम. Never use the doctor's, clinic's, hospital's or pharmacy's "
+    "name from the letterhead, signature or stamp as the patient. "
+    "Copy every number and unit exactly as written: mcg is not mg, and 0.5 is not 5. "
+    "Include every medication row that is written, in order, once each, and nothing that is not written. "
+    "For each medication, frequency is how often it is taken (for example twice a day, 1-0-1, "
+    "once a week, at night, as needed), never a quantity such as 1 tablet. "
+    "Do not add explanations, definitions or meanings to any value."
+)
+
 SCHEMA_PROMPT = """You are extracting structured data from OCR'd text of a \
 handwritten Indian clinical record. Extract only what is explicitly present \
 in the text -- do not invent values. Respond with a single JSON object, no \
@@ -44,7 +59,9 @@ other prose, matching this schema exactly:
 }
 
 If a field has no information in the text, use null or an empty list as \
-appropriate. Do not include any explanation, only the JSON object."""
+appropriate. Do not include any explanation, only the JSON object.
+
+""" + CLINICAL_READING_RULES
 
 IMAGE_SCHEMA_PROMPT = """You are extracting structured data directly from a \
 photographed page of a handwritten Indian clinical record. Read the \
@@ -61,7 +78,9 @@ with a single JSON object, no other prose, matching this schema exactly:
 }
 
 If a field has no information in the image, use null or an empty list as \
-appropriate. Do not include any explanation, only the JSON object."""
+appropriate. Do not include any explanation, only the JSON object.
+
+""" + CLINICAL_READING_RULES
 
 
 ORIGINAL_SCRIPT_RULE = (
@@ -105,7 +124,7 @@ def _output_prompt(template: dict | None, from_image: bool) -> str:
         "are type examples, NEVER facts or defaults to copy. A list's example describes "
         "each item; return [] when no items are present. Use null for missing scalar "
         "values. Extract only explicit source information. Do not invent or infer values. "
-        "No commentary.\nTemplate:\n" + json.dumps(template, ensure_ascii=False)
+        "No commentary.\n" + CLINICAL_READING_RULES + "\nTemplate:\n" + json.dumps(template, ensure_ascii=False)
     )
 
 

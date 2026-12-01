@@ -18,6 +18,7 @@ Requires the same Ollama setup as extraction_medgemma.py.
 from __future__ import annotations
 
 import json
+import re
 import unicodedata
 
 
@@ -71,6 +72,34 @@ def needs_translation(fields: dict) -> bool:
     return any(_is_non_latin_letter(ch) for s in _strings(fields) for ch in s)
 
 
+_DEVANAGARI = "\u0900-\u0963\u0971-\u097f"  # letters and signs, not digits or danda
+_GARBLED = [
+    re.compile(r"[\^|~_\\@#$*<>={}\[\]€%]"),             # symbols no prescription value contains
+    re.compile(rf"[0-9][{_DEVANAGARI}]"),                # an ASCII digit running into a letter ("7ै", "4ँ")
+    re.compile(rf"(?:^|[\s\d])[\u093e-\u094d\u0901-\u0903]"),  # a vowel sign with no letter to sit on
+    re.compile(rf"[{_DEVANAGARI}][^\s{_DEVANAGARI}\u0964-\u096f0-9.,;:()/+°-]"),  # glued to other symbols
+]
+
+
+def looks_garbled(text: str) -> bool:
+    """True for OCR noise such as "7ै5ू" or "लटऐ फ़^": text no translator can
+    honestly translate. Asked anyway, MedGemma has turned such strings into
+    real drug names (Loratadine, Atorvastatin) that appear nowhere on the page."""
+    return any(_is_non_latin_letter(ch) for ch in text) and any(p.search(text) for p in _GARBLED)
+
+
+def _keep_garbled(original, translated):
+    """Restores garbled originals in place of whatever the model made of them.
+    Structures are walked in parallel; they match after schema validation."""
+    if isinstance(original, str):
+        return original if looks_garbled(original) else translated
+    if isinstance(original, dict) and isinstance(translated, dict):
+        return {k: _keep_garbled(original.get(k), v) for k, v in translated.items()}
+    if isinstance(original, list) and isinstance(translated, list) and len(original) == len(translated):
+        return [_keep_garbled(o, t) for o, t in zip(original, translated)]
+    return translated
+
+
 def translate_fields(fields: dict, timeout: float = DEFAULT_TIMEOUT, *, template: dict | None = None) -> dict:
     """Returns {"fields": <English fields>, "translated": bool}, plus
     "translation_error" (with the original fields) if translation failed."""
@@ -102,4 +131,6 @@ def translate_fields(fields: dict, timeout: float = DEFAULT_TIMEOUT, *, template
         return {"fields": fields, "translated": False,
                 "translation_error": "model output did not match the extraction schema",
                 "raw": raw}
-    return {"fields": translated, "translated": True}
+    # Models leave common sig phrases untranslated ("1 बार", "भोजन के बाद"):
+    # one more deterministic pass catches them.
+    return {"fields": map_strings(_keep_garbled(fields, translated), normalize_clinical_terms), "translated": True}

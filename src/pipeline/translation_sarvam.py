@@ -10,6 +10,7 @@ in Latin script are left alone, as are keys and structure.
 from __future__ import annotations
 
 import copy
+import re
 
 import torch
 
@@ -43,7 +44,34 @@ def _has_non_latin(text: str) -> bool:
     return any(_is_non_latin_letter(ch) for ch in text)
 
 
-def translate_text(text: str, max_new_tokens: int = 128) -> str:
+# "हाइपोथायरॉइडिज़्म (Hypothyroidism)": the page already gives the English.
+_GLOSS = re.compile(r"^[^()]*\(\s*([A-Za-z][A-Za-z0-9 .,'+/-]*?)\s*\)\s*$")
+# A translator that starts explaining ("Osteoarthritis is a condition that
+# causes...") has stopped translating; keep only what came before.
+_EXPLANATION = re.compile(r"\s+(?:is|are|refers to|means)\s+(?:a|an|the|when|used)\b.*$", re.IGNORECASE | re.DOTALL)
+
+
+def english_gloss(text: str) -> str | None:
+    """The English given in brackets after a non-Latin term, if any."""
+    m = _GLOSS.match(text)
+    if m and _has_non_latin(text[: m.start(1)]):
+        return m.group(1).strip()
+    return None
+
+
+def _trim(source: str, output: str) -> str:
+    """Drops an explanation the model appended to a short field value."""
+    if len(source.split()) > 6:
+        return output  # long free text: leave it alone
+    first = re.split(r"(?<=[.!?])\s", output, maxsplit=1)[0].rstrip(".")
+    return _EXPLANATION.sub("", first).strip() or output
+
+
+def translate_text(text: str, max_new_tokens: int | None = None) -> str:
+    # Field values are short; a budget proportional to the input stops the
+    # model from running on into definitions.
+    if max_new_tokens is None:
+        max_new_tokens = min(128, 8 + 3 * len(text.split()))
     messages = [
         {"role": "system", "content": "Translate the text below to English."},
         {"role": "user", "content": text},
@@ -53,7 +81,7 @@ def translate_text(text: str, max_new_tokens: int = 128) -> str:
         prompt = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
         inputs = tokenizer([prompt], return_tensors="pt").to(model.device)
         out = model.generate(**inputs, max_new_tokens=max_new_tokens, do_sample=False)
-    return tokenizer.decode(out[0][inputs.input_ids.shape[1]:], skip_special_tokens=True).strip()
+    return _trim(text, tokenizer.decode(out[0][inputs.input_ids.shape[1]:], skip_special_tokens=True).strip())
 
 
 def _translate_structure(value, counter: list[int]):
@@ -61,7 +89,7 @@ def _translate_structure(value, counter: list[int]):
         value = normalize_clinical_terms(value)
         if _has_non_latin(value):
             counter[0] += 1
-            return translate_text(value)
+            return normalize_clinical_terms(english_gloss(value) or translate_text(value))
         return value
     if isinstance(value, dict):
         return {k: _translate_structure(v, counter) for k, v in value.items()}

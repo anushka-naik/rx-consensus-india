@@ -44,3 +44,13 @@ def test_end_to_end_agreement_rows_carry_a_diagnosis():
     })
     row = result["rows"][0]
     assert diagnose(row)["label"]
+
+
+def test_dose_and_frequency_rows_are_not_checked_against_the_drug_list():
+    from pipeline.conflict_diagnosis import diagnose
+    row = {"field": "medications[Levothyroxine].frequency", "level": "majority", "n": 3,
+           "values": {"a": "1 tablet morning", "b": "1 tablet morning", "c": "1 tablet"}}
+    assert diagnose(row)["cause"] != "unrecognized_drug"
+    name_row = {"field": "medications[Melphalan]", "level": "conflict", "n": 2,
+                "values": {"a": "Melphalan", "b": "Metformin"}}
+    assert diagnose(name_row)["cause"] == "unrecognized_drug"

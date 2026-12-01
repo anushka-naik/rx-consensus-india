@@ -62,6 +62,11 @@ def _same_words(values: list[str]) -> bool:
     return min(_similarity(a, b) for a in letters for b in letters) >= 0.8
 
 
+def _is_drug_name_row(field: str) -> bool:
+    """medications[X] holds a drug name; medications[X].dose / .frequency do not."""
+    return field.startswith("medications[") and field.endswith("]")
+
+
 def diagnose(row: dict, before: dict | None = None) -> dict:
     values = {src: v for src, v in row["values"].items() if v is not None}
     present = list(values.values())
@@ -70,7 +75,7 @@ def diagnose(row: dict, before: dict | None = None) -> dict:
     if before and before.get("level") in ("agree", "majority") and row["level"] == "conflict":
         cause = "translation_changed"
         detail = "Before translation these readers matched; translation separated them."
-    elif row["field"].startswith("medications[") and any(match_drug(v) is None for v in present):
+    elif _is_drug_name_row(row["field"]) and any(match_drug(v) is None for v in present):
         cause = "unrecognized_drug"
         bad = [src for src, v in values.items() if match_drug(v) is None]
         outlier = bad[0] if bad else None

@@ -155,3 +155,172 @@ def test_age_compared_by_number_only():
         {"a": _fields(patient={"name": "X", "age": "45"}), "b": _fields(patient={"name": "X", "age": "54 years"})}
     )
     assert _row(result, "patient.age")["level"] == "conflict"
+
+
+def test_rows_expose_the_vote_so_entropy_can_be_recomputed():
+    import math
+    result = compare_extractions({
+        "a": {"patient": {"name": "Kavita Mishra"}},
+        "b": {"patient": {"name": "Kavita Misra"}},
+        "c": {"patient": {"name": "Neha Gupta"}},
+        "d": {"patient": {"name": None}},
+    })
+    row = next(r for r in result["rows"] if r["field"] == "patient.name")
+    assert sorted(map(sorted, (c["sources"] for c in row["clusters"]))) == [["a", "b"], ["c"]]
+    assert row["absent"] == ["d"]
+    shares = [len(c["sources"]) / row["n"] for c in row["clusters"]] + [len(row["absent"]) / row["n"]]
+    recomputed = -sum(p * math.log(p) for p in shares if p) / math.log(row["n"])
+    assert round(recomputed, 3) == row["entropy"]
+
+
+def test_dose_units_must_match():
+    """50 mg and 50 mcg differ 1000-fold; they must never count as agreement."""
+    from pipeline.agreement import _same
+    assert not _same("50 mg", "50 mcg")
+    assert not _same("1 g", "1 mg")
+    assert _same("500 mcg", "500 µg")  # same unit, two spellings
+    assert _same("5 ml", "5 mL")
+    assert _same("850 mg", "850mg")
+    assert _same("98.4 F", "98.4°F")
+
+
+def test_dose_unit_disagreement_is_a_conflict():
+    result = compare_extractions({
+        "a": _fields(medications=[{"name": "Levothyroxine", "dose": "50 mcg", "frequency": "OD"}]),
+        "b": _fields(medications=[{"name": "Levothyroxine", "dose": "50 mg", "frequency": "OD"}]),
+    })
+    assert _row(result, "medications[Levothyroxine].dose")["level"] == "conflict"
+
+
+def test_equivalent_frequencies_agree():
+    result = compare_extractions({
+        "a": _fields(medications=[{"name": "Metformin", "dose": "500 mg", "frequency": "BD"}]),
+        "b": _fields(medications=[{"name": "Metformin", "dose": "500 mg", "frequency": "1-0-1"}]),
+        "c": _fields(medications=[{"name": "Metformin", "dose": "500 mg", "frequency": "Twice a day (after meals)"}]),
+    })
+    assert _row(result, "medications[Metformin].frequency")["level"] == "agree"
+
+
+def test_different_frequencies_still_conflict():
+    from pipeline.agreement import _frequency_key
+    assert _frequency_key("OD") != _frequency_key("BD")
+    assert _frequency_key("1-1-1") == "3/day"
+    assert _frequency_key("SOS") == _frequency_key("as needed")
+    assert _frequency_key("weekly") != _frequency_key("daily")
+
+
+def test_vitamin_names_keep_their_number():
+    from pipeline.agreement import _drug_key
+    assert _drug_key("Calcium + Vitamin D3") == "Calcium + Vitamin D3"
+    assert _drug_key("Vitamin B12 1500 mcg") == "Vitamin B12"
+    assert _drug_key("Tab. Paracetamol 650 mg") == "Paracetamol"
+
+
+def test_a_vague_allergy_does_not_swallow_a_specific_one():
+    result = compare_extractions({
+        "a": _fields(allergies=["Sulfa drug allergy"]),
+        "b": _fields(allergies=["allergy to drugs"]),
+    })
+    assert not [r for r in result["rows"] if r["field"].startswith("allergies") and r["level"] == "agree"]
+
+
+def test_times_of_day_count_as_frequency():
+    from pipeline.agreement import _frequency_key
+    assert _frequency_key("1 tablet morning on an empty stomach") == "1/day"
+    assert _frequency_key("at night") == "1/day"
+    assert _frequency_key("morning and night") == "2/day"
+    assert _frequency_key("When there is pain") == "as needed"
+    assert _frequency_key("twice a day (after meals)") == "2/day"
+
+
+def test_allergen_synonyms_agree_but_sulfur_is_not_sulfa():
+    result = compare_extractions({
+        "a": _fields(allergies=["Allergy to sulfa drugs"]),
+        "b": _fields(allergies=["sulfonamide drugs"]),
+        "c": _fields(allergies=["sulfur drugs allergy"]),
+    })
+    rows = [r for r in result["rows"] if r["field"].startswith("allergies")]
+    assert max(r["support"] for r in rows) == 2
+    assert len(rows) == 2
+
+
+def test_consensus_shows_what_was_written_not_the_comparison_key():
+    result = compare_extractions({
+        "a": _fields(medications=[{"name": "Metformin", "dose": "500 mg", "frequency": "twice a day"}]),
+        "b": _fields(medications=[{"name": "Metformin", "dose": "500 mg", "frequency": "twice a day"}]),
+        "c": _fields(medications=[{"name": "Metformin", "dose": "500 mg", "frequency": "BD"}]),
+    })
+    row = _row(result, "medications[Metformin].frequency")
+    assert row["level"] == "agree" and row["consensus"] == "twice a day"
+
+
+def test_weekly_is_never_daily():
+    """Daily Methotrexate in place of weekly is a known fatal error."""
+    from pipeline.agreement import _frequency_key
+    for weekly in ["Once a week", "once weekly", "1 time a week", "Weekly on Sunday", "सप्ताह में 1 बार"]:
+        assert _frequency_key(weekly) == "1/week", weekly
+    assert _frequency_key("twice a week") == "2/week"
+    assert _frequency_key("once a day") == "1/day"
+    result = compare_extractions({
+        "a": _fields(medications=[{"name": "Methotrexate", "dose": "7.5 mg", "frequency": "Once a week"}]),
+        "b": _fields(medications=[{"name": "Methotrexate", "dose": "7.5 mg", "frequency": "Once a day"}]),
+    })
+    assert _row(result, "medications[Methotrexate].frequency")["level"] == "conflict"
+
+
+def test_other_vitals_match_by_measurement():
+    result = compare_extractions({
+        "a": _fields(vitals={"bp": None, "pulse": None, "other": ["99", "Temperature: 100.2 °F"]}),
+        "b": _fields(vitals={"bp": None, "pulse": None, "other": ["SPO2(%) : 99", "Temp 100.2 F"]}),
+        "c": _fields(vitals={"bp": None, "pulse": None, "other": ["SpO2 (%)", "100.2"]}),
+    })
+    rows = [r for r in result["rows"] if r["field"].startswith("vitals.other")]
+    assert sorted(r["support"] for r in rows) == [2, 3]  # the bare header "SpO2 (%)" is not a value
+
+
+def test_ocr_digit_slips_and_missing_units_still_match():
+    from pipeline.agreement import _same
+    assert _same("50O MG", "500 mg")
+    assert _same("500", "500 MG")
+    assert not _same("50 mg", "500 mg")
+    assert not _same("5 ml", "5 mg")
+
+
+def test_null_text_is_an_absent_vote():
+    result = compare_extractions({"a": _fields(allergies=["null"]), "b": _fields(allergies=[])})
+    assert not [r for r in result["rows"] if r["field"].startswith("allergies")]
+
+
+def test_a_quantity_in_the_frequency_field_is_not_a_frequency_vote():
+    result = compare_extractions({
+        "a": _fields(medications=[{"name": "Metformin", "dose": "500 mg", "frequency": "1 tablet"}]),
+        "b": _fields(medications=[{"name": "Metformin", "dose": "500 mg", "frequency": "1 tablet after meals"}]),
+        "c": _fields(medications=[{"name": "Metformin", "dose": "500 mg", "frequency": "morning and evening"}]),
+    })
+    row = _row(result, "medications[Metformin].frequency")
+    assert row["consensus"] is None or row["consensus"] == "morning and evening"
+    assert sorted(row["absent"]) == ["a", "b"]
+    assert row["values"]["a"] == "1 tablet"  # still shown as written
+
+
+def test_misspelled_and_hyphenated_drug_names_group_with_the_drug():
+    result = compare_extractions({
+        "a": _fields(medications=[{"name": "Metformin", "dose": "500 mg", "frequency": "BD"}]),
+        "b": _fields(medications=[{"name": "MET-foromin", "dose": "500 mg", "frequency": "BD"}]),
+        "c": _fields(medications=[{"name": "Prednisone", "dose": "5 mg", "frequency": "OD"}]),
+        "d": _fields(medications=[{"name": "Prednisolone", "dose": "5 mg", "frequency": "OD"}]),
+    })
+    names = {r["field"]: r["support"] for r in result["rows"] if r["field"].startswith("medications[") and r["field"].endswith("]")}
+    assert names["medications[Metformin]"] == 2
+    assert len(names) == 3  # Prednisone and Prednisolone are not merged
+
+
+def test_present_only_ablation_needs_two_readers():
+    result = compare_extractions({
+        "a": _fields(allergies=["Penicillin"]), "b": _fields(allergies=["Penicillin"]),
+        "c": _fields(allergies=[]), "d": _fields(allergies=[]), "e": _fields(allergies=[]),
+    })
+    row = next(r for r in result["rows"] if r["field"].startswith("allergies"))
+    assert row["consensus"] is None and row["present_consensus"] == "Penicillin"
+    lone = compare_extractions({"a": _fields(allergies=["Penicillin"]), "b": _fields(allergies=[])})
+    assert next(r for r in lone["rows"] if r["field"].startswith("allergies"))["present_consensus"] is None

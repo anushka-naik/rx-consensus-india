@@ -27,6 +27,8 @@ from collections import Counter
 
 from rapidfuzz import fuzz
 
+from pipeline.drug_lexicon import canonical_names, confident_drug
+
 FUZZY_THRESHOLD = 85
 _ABSENT = None
 
@@ -50,7 +52,9 @@ def _drug_key(name: str) -> str:
     """Core drug name for matching: drops a leading dosage form and
     everything from the first digit (strength, then often sig text)."""
     core = _DOSAGE_FORM.sub("", name)
-    core = re.split(r"\d", core, maxsplit=1)[0].strip(" .,-:")
+    # Cut at the strength ("Paracetamol 650 mg"), but not at a digit that is
+    # part of the name ("Vitamin D3", "Vitamin B12").
+    core = re.split(r"(?<![A-Za-z0-9])\d", core, maxsplit=1)[0].strip(" .,-:")
     return core or name
 
 
@@ -59,15 +63,45 @@ def _drug_key(name: str) -> str:
 _GENERIC_WORDS = {
     "a", "an", "the", "of", "to", "for", "with", "and", "or", "in", "on", "at", "by", "is",
     "allergy", "allergic", "reaction", "temperature", "temp", "blood", "pressure", "mmhg", "bpm",
+    # Too general to identify an allergy: "allergy to drugs" must not absorb
+    # "sulfa drug allergy" and drop the word that matters.
+    "drug", "drugs", "medicine", "medicines", "medication", "medications",
 }
 
 
+# Units that change a quantity's meaning: "50 mg" and "50 mcg" differ
+# 1000-fold, however similar the strings look.
+_UNITS = {
+    "mg": "mg", "milligram": "mg", "milligrams": "mg",
+    "mcg": "mcg", "µg": "mcg", "μg": "mcg", "ug": "mcg", "microgram": "mcg", "micrograms": "mcg",
+    "g": "g", "gm": "g", "gram": "g", "grams": "g",
+    "ml": "ml", "l": "l",
+    "iu": "iu", "unit": "iu", "units": "iu", "u": "iu",
+    "%": "%",
+}
+_UNIT_TOKEN = re.compile(r"(?<=\d)\s*(µg|μg|%|[a-z]+)", re.IGNORECASE)
+
+
+def _units(value: str) -> list[str]:
+    return [_UNITS[u.lower()] for u in _UNIT_TOKEN.findall(value) if u.lower() in _UNITS]
+
+
 def _same(a: str, b: str) -> bool:
+    a, b = fix_ocr_digits(a), fix_ocr_digits(b)
     na, nb = _norm(a), _norm(b)
     if na == nb:
         return True
     if re.findall(r"\d+", na) != re.findall(r"\d+", nb):
         return False
+    ua, ub = _units(a), _units(b)
+    if bool(ua) != bool(ub) and _norm(_UNIT_TOKEN.sub(" ", a)) == _norm(_UNIT_TOKEN.sub(" ", b)):
+        return True  # "500" and "500 mg": the unit was left off, not contradicted
+    if ua and ub:
+        if ua != ub:
+            return False
+        # Same quantities in the same units: compare whatever else is written.
+        ra, rb = (_norm(_UNIT_TOKEN.sub(" ", v)) for v in (a, b))
+        return ra == rb or fuzz.ratio(ra, rb) >= FUZZY_THRESHOLD
     return fuzz.ratio(na, nb) >= FUZZY_THRESHOLD
 
 
@@ -87,11 +121,20 @@ def _same_content(a: str, b: str) -> bool:
     return small == large or any(len(w) >= 3 and not w.isdigit() for w in small)
 
 
+# Models sometimes write "no value" as text; that is an absent vote.
+_NULL_TEXT = {"null", "none", "n/a", "na", "nil", "-", "--", "not available", "not mentioned", "unknown"}
+
+
 def _as_str(value) -> str | None:
     if value is None:
         return None
     text = str(value).strip()
-    return text or None
+    return None if not text or text.lower() in _NULL_TEXT else text
+
+
+def fix_ocr_digits(value: str) -> str:
+    """Letter O read for a zero inside a number ("50O MG" -> "500 MG")."""
+    return re.sub(r"(?<=\d)[oO](?=[\doO]|\s|$|[a-zA-Z]{1,3}\b)", "0", re.sub(r"(?<=\d)[oO](?=[oO]*\d)", "0", value))
 
 
 def _as_dict(value) -> dict:
@@ -122,12 +165,13 @@ class _Clusters:
     """Groups strings that name the same item; each cluster is represented by
     its most common original spelling (first seen wins ties)."""
 
-    def __init__(self) -> None:
+    def __init__(self, same=None) -> None:
         self._members: list[list[str]] = []
+        self._same = same or _same_content
 
     def add(self, value: str) -> int:
         for i, members in enumerate(self._members):
-            if _same_content(members[0], value):
+            if self._same(members[0], value):
                 members.append(value)
                 return i
         self._members.append([value])
@@ -135,7 +179,7 @@ class _Clusters:
 
     def find(self, value: str) -> int | None:
         for i, members in enumerate(self._members):
-            if _same_content(members[0], value):
+            if self._same(members[0], value):
                 return i
         return None
 
@@ -156,10 +200,14 @@ def _vote_row(
         return None
     keys = keys or {}
     clusters = _Clusters()
+    # A key of None means "said something, but nothing this field votes on"
+    # (a frequency field holding only "1 tablet"): an absent vote, shown as written.
     votes: dict[str, int | None] = {
-        src: (clusters.add(keys.get(src, v)) if v is not None else _ABSENT)
+        src: (_ABSENT if v is None or (src in keys and keys[src] is None) else clusters.add(keys.get(src, v)))
         for src, v in values.items()
     }
+    if all(c is _ABSENT for c in votes.values()):
+        return None
     n = len(values)
     counts = Counter(votes.values())
     top_cluster, support = max(
@@ -173,16 +221,94 @@ def _vote_row(
         level = "conflict"
     entropy = -sum((k / n) * math.log(k / n) for k in counts.values())
     has_consensus = support > n / 2
+
+    def shown(cluster: int) -> str:
+        # Show what readers actually wrote ("twice a day"), not the key they
+        # were compared by ("2/day"): the most common original reading.
+        written = [values[src] for src, c in votes.items() if c == cluster]
+        return Counter(written).most_common(1)[0][0]
+
     return {
         "field": field,
         "values": dict(values),
+        # The vote itself, so the result can be checked: which sources fell
+        # into which cluster, and which voted "absent".
+        "clusters": [
+            {"value": shown(i),
+             "sources": [src for src, c in votes.items() if c == i]}
+            for i in range(len(clusters))
+        ],
+        "absent": [src for src, c in votes.items() if c is _ABSENT],
         "in_consensus": {src: has_consensus and c == top_cluster for src, c in votes.items()},
-        "consensus": clusters.representative(top_cluster) if has_consensus else None,
+        "consensus": shown(top_cluster) if has_consensus else None,
+        # Ablation, not the decision rule: majority among readers that gave
+        # a value, needing at least two in agreement.
+        "present_consensus": shown(top_cluster)
+        if support >= 2 and support > (n - counts.get(_ABSENT, 0)) / 2 else None,
         "support": support,
         "n": n,
         "level": level,
         "entropy": abs(round(entropy / math.log(n), 3)) if n > 1 else 0.0,
     }
+
+
+# Checked first: "once a week" must never read as "once" (a day). Daily
+# Methotrexate in place of weekly is a known fatal error.
+_PER_WEEK = re.compile(r"\b(week|weekly|weeks)\b|सप्ताह|हफ्ते|हफ़्ते")
+_TIMES_PER_DAY = [
+    (re.compile(r"\b(sos|prn|as needed|when needed|when required|if needed|as required|if required"
+                r"|when there is|in case of|if there is|on pain|for pain|if pain|when in pain)\b"), "as needed"),
+    (re.compile(r"\b(qid|qds|four times)\b"), "4/day"),
+    (re.compile(r"\b(tds|tid|thrice|three times)\b"), "3/day"),
+    (re.compile(r"\b(bd|bid|twice|two times|2 times)\b"), "2/day"),
+    (re.compile(r"\b(od|once|one time|1 time|daily|every day|once a day)\b"), "1/day"),
+]
+_TIMES_OF_DAY = [
+    ("morning", re.compile(r"\b(morning|breakfast)\b")),
+    ("afternoon", re.compile(r"\b(afternoon|noon|lunch)\b")),
+    ("evening", re.compile(r"\bevening\b")),
+    ("night", re.compile(r"\b(night|bedtime|bed time|hs|dinner)\b")),
+]
+_DOSING_PATTERN = re.compile(r"^\s*([01](?:\s*-\s*[01]){2,3})\b")  # 1-0-1, 1-1-1-1
+
+
+_QUANTITY_ONLY = re.compile(
+    r"^\s*(?:[\dIl½]+(?:\s*/\s*\d+)?|half|one|two)?\s*"
+    r"(?:tablets?|tabs?|capsules?|caps?|tsp|teaspoons?|ml|drops?|puffs?|units?|sachets?)?\s*"
+    r"(?:\(?\s*(?:after|before|with)\s+(?:meals?|food|breakfast|lunch|dinner)\s*\)?)?\s*\.?\s*$",
+    re.IGNORECASE,
+)
+
+
+def frequency_vote_key(value: str) -> str | None:
+    """What a frequency field votes for; None when it only states a quantity
+    or meal timing ("1 tablet", "1 TABLET after food"), which says nothing
+    about how often."""
+    key = _frequency_key(value)
+    if key == value and _QUANTITY_ONLY.match(value):
+        return None
+    return key
+
+
+def _frequency_key(value: str) -> str:
+    """How often, as a comparable key: "BD", "1-0-1" and "Twice a day
+    (after meals)" all mean 2/day. Unrecognized wording is compared as is."""
+    text = value.lower()
+    m = _DOSING_PATTERN.match(text)
+    if m:
+        return f"{sum(int(x) for x in re.findall(r'[01]', m.group(1)))}/day"
+    if _PER_WEEK.search(text):
+        n = re.search(r"\b(\d+|once|twice|thrice)\b", text)
+        count = {"once": "1", "twice": "2", "thrice": "3"}.get(n.group(1), n.group(1)) if n else "1"
+        return f"{count}/week"
+    for pattern, key in _TIMES_PER_DAY:
+        if pattern.search(text):
+            return key
+    # "morning on an empty stomach" = 1/day; "morning and night" = 2/day.
+    times = {t for t, p in _TIMES_OF_DAY if p.search(text)}
+    if times:
+        return f"{len(times)}/day"
+    return value
 
 
 def _age_key(value: str) -> str:
@@ -215,6 +341,48 @@ def _condition_key(name: str) -> str:
     return core.strip(" .,-:") or name
 
 
+_ALLERGEN_SYNONYMS = [
+    (re.compile(r"\b(sul(?:f|ph)onamides?|sul(?:f|ph)a)\b", re.IGNORECASE), "sulfa"),
+    (re.compile(r"\b(penicillins?|amoxy?cillin)\b", re.IGNORECASE), "penicillin"),
+    (re.compile(r"\b(nsaids?|non-steroidal anti-inflammatory drugs?)\b", re.IGNORECASE), "nsaid"),
+]
+
+
+def _allergy_key(value: str) -> str:
+    """"Sulfonamide drugs" and "Allergy to sulfa drugs" name the same allergy.
+    ("Sulfur" is a different substance and is deliberately not merged.)
+    Words that are already the canonical name are left as written."""
+    for pattern, canonical in _ALLERGEN_SYNONYMS:
+        value = pattern.sub(lambda m: m.group(0) if m.group(0).lower() == canonical else canonical, value)
+    return value
+
+
+_VITAL_KINDS = [
+    ("temperature", re.compile(r"temp|°\s*[fc]\b|\bfever\b|तापमान", re.IGNORECASE)),
+    ("spo2", re.compile(r"spo\s*2|sp\s*o2|saturation|oxygen", re.IGNORECASE)),
+    ("weight", re.compile(r"weight|\bkg\b|वजन", re.IGNORECASE)),
+    ("height", re.compile(r"height|\bcm\b", re.IGNORECASE)),
+    ("sugar", re.compile(r"\brbs\b|\bfbs\b|ppbs|sugar|glucose|mg/dl", re.IGNORECASE)),
+    ("respiration", re.compile(r"resp|\brr\b", re.IGNORECASE)),
+]
+_MEASURE = re.compile(r"(?<![A-Za-z])\d+(?:\.\d+)?")
+
+
+def _vital_key(value: str) -> str:
+    """"Temperature: 100.2 °F", "Temp 100.2 F" and "100.2" are one reading:
+    compared by the number, plus its kind when the reader named it."""
+    numbers = _MEASURE.findall(fix_ocr_digits(value))
+    kind = next((k for k, p in _VITAL_KINDS if p.search(value)), "")
+    return f"{kind}:{'/'.join(numbers)}" if kind else "/".join(numbers)
+
+
+def _same_vital(a: str, b: str) -> bool:
+    ka, kb = _vital_key(a), _vital_key(b)
+    na, nb = ka.split(":")[-1], kb.split(":")[-1]
+    kind_a, kind_b = (k.split(":")[0] if ":" in k else "" for k in (ka, kb))
+    return na == nb != "" and (not kind_a or not kind_b or kind_a == kind_b)
+
+
 def _list_rows(field: str, per_source: dict[str, list[str]], key=None) -> list[dict]:
     key = key or (lambda item: item)
     clusters = _Clusters()
@@ -236,18 +404,56 @@ def _list_rows(field: str, per_source: dict[str, list[str]], key=None) -> list[d
     return rows
 
 
+def _vital_rows(sources: dict[str, dict]) -> list[dict]:
+    """Other vitals are matched by measurement, not wording; a label with
+    no reading ("SpO2 (%)", a copied column header) is not a value."""
+    per_source = {
+        s: [v for v in _as_str_list(_as_dict(f.get("vitals")).get("other")) if _MEASURE.search(v)]
+        for s, f in sources.items()
+    }
+    groups: list[list[str]] = []
+    for items in per_source.values():
+        for item in items:
+            g = next((g for g in groups if _same_vital(g[0], item)), None)
+            (g.append(item) if g else groups.append([item]))
+    rows = []
+    for g in groups:
+        label = Counter(g).most_common(1)[0][0]
+        matched = {src: next((it for it in items if _same_vital(g[0], it)), None) for src, items in per_source.items()}
+        key = _vital_key(g[0])
+        rows.append(_vote_row(f"vitals.other[{label}]", matched,
+                              keys={src: key for src, v in matched.items() if v is not None}))
+    return rows
+
+
+def _med_key(name: str) -> str:
+    """Medications group by lexicon identity when a reading is a confident
+    (typo-level) match, otherwise by their core name. "MET-foromin" and
+    "Metformin" are one drug; Prednisone and Prednisolone stay two."""
+    return confident_drug(name) or _drug_key(name)
+
+
+def _same_drug(a: str, b: str) -> bool:
+    """Two known drugs are the same only if they are the same drug: string
+    similarity must not merge look-alikes (Prednisone / Prednisolone)."""
+    known = canonical_names()
+    if a in known and b in known:
+        return a == b
+    return _same_content(a, b)
+
+
 def _medication_rows(sources: dict[str, dict]) -> list[dict]:
     meds = {src: _as_med_list(f.get("medications")) for src, f in sources.items()}
     rows = []
-    clusters = _Clusters()
+    clusters = _Clusters(_same_drug)
     for ms in meds.values():
         for m in ms:
-            clusters.add(_drug_key(_as_str(m["name"])))
+            clusters.add(_med_key(_as_str(m["name"])))
     for i in range(len(clusters)):
         label = clusters.representative(i)
         matched = {
             src: next(
-                (m for m in meds[src] if clusters.find(_drug_key(_as_str(m["name"]))) == i), None
+                (m for m in meds[src] if clusters.find(_med_key(_as_str(m["name"]))) == i), None
             )
             for src in sources
         }
@@ -255,7 +461,7 @@ def _medication_rows(sources: dict[str, dict]) -> list[dict]:
             _vote_row(
                 f"medications[{label}]",
                 {src: _as_str(m["name"]) if m else None for src, m in matched.items()},
-                keys={src: _drug_key(_as_str(m["name"])) for src, m in matched.items() if m},
+                keys={src: _med_key(_as_str(m["name"])) for src, m in matched.items() if m},
             )
         )
         # Dose/frequency are only compared among sources that found the
@@ -263,9 +469,12 @@ def _medication_rows(sources: dict[str, dict]) -> list[dict]:
         present = {src: m for src, m in matched.items() if m is not None}
         if len(present) >= 2:
             for attr in ("dose", "frequency"):
+                values = {src: _as_str(m.get(attr)) for src, m in present.items()}
                 row = _vote_row(
                     f"medications[{label}].{attr}",
-                    {src: _as_str(m.get(attr)) for src, m in present.items()},
+                    values,
+                    keys={src: frequency_vote_key(v) for src, v in values.items() if v}
+                    if attr == "frequency" else None,
                 )
                 if row:
                     rows.append(row)
@@ -297,11 +506,9 @@ def compare_extractions(extractions: dict[str, dict | None]) -> dict:
                     key=_condition_key),
         *_medication_rows(sources),
         *_scalar_rows(sources, "vitals", ["bp", "pulse"]),
-        *_list_rows(
-            "vitals.other",
-            {s: _as_str_list(_as_dict(f.get("vitals")).get("other")) for s, f in sources.items()},
-        ),
-        *_list_rows("allergies", {s: _as_str_list(f.get("allergies")) for s, f in sources.items()}),
+        *_vital_rows(sources),
+        *_list_rows("allergies", {s: _as_str_list(f.get("allergies")) for s, f in sources.items()},
+                    key=_allergy_key),
     ]
     result["rows"] = rows
     levels = Counter(r["level"] for r in rows)

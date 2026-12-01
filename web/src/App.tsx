@@ -1,21 +1,22 @@
 import { useEffect, useRef, useState } from 'react';
 import { fetchBlocks, fetchOutputOptions, fetchSamples, startRun, streamEvents, type BlockMeta, type RunEvent, type RunInput, type SampleMeta, type OutputConfig, type OutputPreset } from './api';
-import { PipelineGraph, defaultEnabledBlocks, type GraphState } from './PipelineGraph';
-import { PhotoReaderPicker, photoReaders, textReaders } from './PhotoReaderPicker';
+import { defaultEnabledBlocks, type GraphState } from './PipelineGraph';
 import { OutputPanel } from './OutputPanel';
-import { ExperimentLab } from './ExperimentLab';
-import { ReviewWorkspace } from './ReviewWorkspace';
 import { ExperimentResults } from './ExperimentResults';
 import { OutputSettings } from './OutputSettings';
 import { countTemplateFields, parseTemplate, type OutputField } from './outputFields';
-import { RunOutputs } from './RunOutputs';
 import { LineOutput, type LineOutputSnapshot } from './LineOutput';
+import { SetupView } from './views/SetupView';
+import { ReadingsView } from './views/ReadingsView';
+import { ConsensusView } from './views/ConsensusView';
+import { AnalysisView } from './views/AnalysisView';
+import { sourceEnabled, sourcesFrom } from './sources';
 import { SegmentationWorkspace } from './SegmentationWorkspace';
 import { DemoGuide, type DemoStep } from './DemoGuide';
-import { CLEAN, agreementFrom, isDegraded, transformImage, type Experiment, type Perturbation, type Region, type Review } from './experiments';
+import { CLEAN, agreementFrom, downloadJSON, isDegraded, transformImage, type Experiment, type Perturbation, type Region, type Review } from './experiments';
 
 const EMPTY: GraphState = { status: {}, output: {}, error: {}, cached: {} };
-type Tab = 'pipeline' | 'lab' | 'review' | 'results' | 'segments' | 'output';
+type Tab = 'setup' | 'readings' | 'consensus' | 'analysis' | 'experiments' | 'lines';
 function reduceEvent(prev: GraphState, event: RunEvent): GraphState {
   if (!event.block_id || event.status === 'complete') return prev;
   const id = event.block_id;
@@ -50,15 +51,15 @@ export default function App() {
   const [graph, setGraph] = useState<GraphState>(EMPTY);
   const [running, setRunning] = useState(false);
   const [selectedBlock, setSelectedBlock] = useState<string | null>(null);
-  const [tab, setTab] = useState<Tab>('segments');
+  const [tab, setTab] = useState<Tab>('setup');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => window.innerWidth < 1000);
   const [outputSettingsOpen, setOutputSettingsOpen] = useState(false);
-  const outputSettingsTrigger = useRef<HTMLButtonElement>(null);
   const [settings, setSettings] = useState<Perturbation>(CLEAN);
   const [source, setSource] = useState<string | null>(null);
   const [experiments, setExperiments] = useState<Experiment[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [threshold, setThreshold] = useState(.8);
+  const [focusField, setFocusField] = useState<string | null>(null);
   const [retryGraph, setRetryGraph] = useState<GraphState | null>(null);
   const [retryRunning, setRetryRunning] = useState(false);
   const [retryField, setRetryField] = useState<string | null>(null);
@@ -102,11 +103,6 @@ export default function App() {
   function setBlocksEnabled(ids: string[], on: boolean) {
     if (busy) return;
     setEnabled(prev => { const next = new Set(prev); for (const id of ids) { if (on) next.add(id); else next.delete(id); } return next; });
-  }
-  function preset(all: boolean) {
-    mark('preset');
-    const nonLatin = new Set(textReaders(blocks).filter(reader => reader.id !== 'ocr_doctr').flatMap(reader => reader.blockIds));
-    setEnabled(new Set(blocks.filter(block => all || !nonLatin.has(block.id)).map(block => block.id)));
   }
   async function execute(input: RunInput, p: Perturbation, outputConfig: OutputConfig, retry?: { parent: string; field: string; region: Region }) {
     const startedAt = new Date().toISOString(); const start = performance.now();
@@ -165,13 +161,6 @@ export default function App() {
   function review(field: string, decision: Review) {
     setExperiments(prev => prev.map(e => e.id === activeId ? { ...e, reviews: { ...e.reviews, [field]: decision }, reviewEvents: [...e.reviewEvents, { field, review: decision }] } : e));
   }
-  function useOcrBranches() {
-    if (busy) return;
-    mark('preset');
-    setEnabled(new Set(['condition', 'ocr_doctr', 'ocr_easyocr_hindi']));
-    setStructured(false);
-    setTab('pipeline');
-  }
   function stopWaiting() {
     stream.current?.close(); retryStream.current?.close();
     setRunning(false); setRetryRunning(false);
@@ -179,78 +168,115 @@ export default function App() {
   }
   const fullRuns = experiments.filter(e => !e.retryOf);
   const demoSteps: DemoStep[] = [
-    { id: 'page', target: 'page', title: 'Pick a page', done: demoMarks.has('page') || Boolean(file),
-      doThis: 'Choose a sample from the Page dropdown, or upload a photo of a prescription.',
-      say: 'This is a photographed handwritten clinical record. The goal is to turn it into structured fields.' },
-    { id: 'preset', tab: 'pipeline', target: 'presets', title: 'Choose reading paths', done: demoMarks.has('preset'),
-      doThis: 'Click "All reading paths" to enable all registered OCR and photo readers.',
-      say: 'Each path reads the page independently. Comparing them tells us where the reading is uncertain.' },
-    { id: 'run', tab: 'pipeline', target: 'run', title: 'Run the pipeline', done: fullRuns.length > 0,
-      doThis: running ? 'Running. Watch the blocks light up as each stage finishes (cached pages take seconds).' : 'Click "Run pipeline →". Keep "Use saved results" on for a fast, cached replay.',
-      say: 'The image is conditioned, then OCR and MedGemma extract fields, translate, and vote on agreement.' },
-    { id: 'inspect', tab: 'pipeline', target: 'graph', title: 'Inspect a block', done: demoMarks.has('inspect'),
-      doThis: 'Click any block in the graph (try "Field agreement") to open its raw output.',
-      say: 'Every intermediate result is inspectable. Nothing is a black box.' },
-    { id: 'stress', tab: 'lab', target: 'stress', title: 'Stress-test the photo', done: fullRuns.some(e => isDegraded(e.settings)),
-      doThis: 'Click "Phone photo" (or drag the sliders), then "Run this variation →".',
+    { id: 'page', tab: 'setup', target: 'page', title: 'Pick a page', done: demoMarks.has('page') || Boolean(file),
+      doThis: 'Choose a sample page, or upload a photo of a prescription.',
+      say: 'This is a photographed handwritten clinical record. The goal is to turn it into structured, checkable fields.' },
+    { id: 'preset', tab: 'setup', target: 'presets', title: 'Choose reading paths', done: demoMarks.has('preset'),
+      doThis: 'Click "All" in Reading paths. Point at the table: each path is recognizer → extractor → translator, weight 1.',
+      say: 'Each path reads the page independently and gets one vote per field.' },
+    { id: 'run', target: 'run', title: 'Run the pipeline', done: fullRuns.length > 0,
+      doThis: running ? 'Running. Watch the execution graph light up.' : 'Click "Run pipeline". Keep cached replay on for a fast demo.',
+      say: 'The image is conditioned, read by every path, translated, then weighed field by field.' },
+    { id: 'readings', tab: 'readings', target: 'tab-readings', title: 'Compare the readers', done: demoMarks.has('tab-readings'),
+      doThis: 'Open Readings. Show the Field × reader table, then "Per reader" for raw OCR and model output.',
+      say: 'Nothing is merged yet: these are the raw outputs of every engine, side by side.' },
+    { id: 'consensus', tab: 'consensus', target: 'tab-consensus', title: 'Show the weighing', done: demoMarks.has('tab-consensus'),
+      doThis: 'Open Consensus. Walk through the method, then click a Conflict field and read its computation.',
+      say: 'Every decision is reproducible: the votes, the entropy formula with real numbers, and an independent re-derivation.' },
+    { id: 'review', tab: 'consensus', target: 'review', title: 'Record a human decision', done: experiments.some(e => e.reviewEvents.length > 0),
+      doThis: 'Mark the proposed value Correct or Wrong, or save a correction.',
+      say: 'Low-agreement fields go to a person. Labels become ground truth for measuring the policy.' },
+    { id: 'analysis', tab: 'analysis', target: 'tab-analysis', title: 'Show the accuracy', done: demoMarks.has('tab-analysis'),
+      doThis: 'Open Analysis. Show Fig. 3 for this page, then switch to "All demo pages" and read the five headline numbers.',
+      say: 'Scored against hand-written answer keys: the consensus proposed 100 values and none were wrong; the best single reader made 4 errors.' },
+    { id: 'stress', tab: 'setup', target: 'stress', title: 'Stress-test the photo', done: fullRuns.some(e => isDegraded(e.settings)),
+      doThis: 'Back in Setup, choose "Phone photo" under Input condition, then Run pipeline again.',
       say: 'Real photos are blurry and shadowed. We degrade the image on purpose and measure what breaks.' },
-    { id: 'review', tab: 'review', target: 'review', title: 'Review a field', done: experiments.some(e => e.reviewEvents.length > 0),
-      doThis: 'Pick a field on the left, compare the votes, then mark it correct, wrong, or save a correction.',
-      say: 'Low-agreement fields go to a human. Drag on the page to re-read just that crop at 2×.' },
-    { id: 'results', tab: 'results', target: 'results', title: 'Compare experiments', done: demoMarks.has('tab-results'),
-      doThis: 'Scroll through the run history, agreement, and the acceptance/coverage curve.',
+    { id: 'results', tab: 'experiments', target: 'tab-experiments', title: 'Compare runs', done: demoMarks.has('tab-experiments'),
+      doThis: 'Open Experiments to compare the clean and degraded runs.',
       say: 'This is how we measure the trade-off between automating fields and sending them to review.' },
-    { id: 'lines', tab: 'segments', target: 'lines', title: 'Line-by-line reading', done: demoMarks.has('lines'), optional: true,
-      doThis: 'Click "Detect & read lines" to segment the page and recognise each line separately.',
-      say: 'An alternative path: read line by line, verify each line, then extract only from reviewed text.' },
   ];
   const completedSteps = Object.values((retryRunning ? retryGraph : graph)?.status ?? {}).filter(s => s === 'done').length;
-  const workspaces = [
-    ['pipeline', 'Pipeline', '01', '⌘'], ['lab', 'Stress test', '02', '◈'],
-    ['review', 'Evidence & review', '03', '◎'], ['results', 'Experiments', '04', '▤'],
-    ['segments', 'Line reading', '05', '☷'], ['output', 'Output', '06', '⇥'],
-  ] as const;
-  const workspaceTitle = workspaces.find(([id]) => id === tab)?.[1];
-  return <div className={`app-shell desktop-workspace ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
-    <aside className="app-sidebar" aria-label="Workspace sidebar">
-      <div className="sidebar-brand"><span className="brand-mark" aria-hidden>✳</span><div className="sidebar-label"><span className="eyebrow">SPEC</span><strong>Extraction lab</strong></div><button className="icon-button sidebar-collapse" aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} aria-expanded={!sidebarCollapsed} onClick={() => setSidebarCollapsed(value => !value)}>{sidebarCollapsed ? '›' : '‹'}</button></div>
-      <nav className="sidebar-nav" aria-label="Research workspace">
-        {workspaces.map(([id, label, number, icon]) => <button key={id} data-demo={`tab-${id}`} title={label} className={tab === id ? 'active' : ''} aria-label={label} aria-current={tab === id ? 'page' : undefined} onClick={() => { mark(`tab-${id}`); setTab(id); setSelectedBlock(null); if (window.innerWidth < 760) setSidebarCollapsed(true); }}><span className="nav-symbol" aria-hidden>{icon}</span><span className="sidebar-label">{label}</span>{id === 'results' && experiments.length > 0 && <b className="count sidebar-label">{experiments.length}</b>}<span className="nav-number sidebar-label">{number}</span></button>)}
+  const sources = sourcesFrom(blocks);
+  const activeSources = sources.filter(s => sourceEnabled(s, enabled));
+  const sourceIds = new Set(sources.flatMap(s => s.blockIds));
+  const doneSources = sources.filter(s => s.blockIds.every(id => graph.status[id] === 'done') && s.blockIds.some(id => sourceIds.has(id))).length;
+  const startedSources = sources.filter(s => s.blockIds.some(id => graph.status[id])).length;
+  const steps: { id: Tab; n: string; label: string; hint: string | null }[] = [
+    { id: 'setup', n: '1', label: 'Setup', hint: `${activeSources.length} paths` },
+    { id: 'readings', n: '2', label: 'Readings', hint: startedSources ? `${doneSources}/${startedSources} done` : null },
+    { id: 'consensus', n: '3', label: 'Consensus', hint: agreement?.rows.length ? `${agreement.summary.conflict} conflict${agreement.summary.conflict === 1 ? '' : 's'}` : null },
+    { id: 'analysis', n: '4', label: 'Analysis', hint: samples.find(x => x.name === sample)?.has_truth && !file ? 'answer key' : null },
+    { id: 'experiments', n: '5', label: 'Experiments', hint: experiments.length ? `${experiments.length} run${experiments.length === 1 ? '' : 's'}` : null },
+  ];
+  const TITLES: Record<Tab, [string, string]> = {
+    setup: ['Setup', 'Choose the page, the reading paths and the input condition.'],
+    readings: ['Readings', 'What each engine read, before anything is merged.'],
+    consensus: ['Consensus', 'How each field is weighed across readers, and why.'],
+    analysis: ['Analysis', 'Readers compared with each other and with the answer key.'],
+    experiments: ['Experiments', 'Runs in this session, for comparison and export.'],
+    lines: ['Line reading', 'Alternative method: detect lines, verify them, then extract.'],
+  };
+  const next: Partial<Record<Tab, Tab>> = { setup: 'readings', readings: 'consensus', consensus: 'analysis', analysis: 'experiments' };
+  const go = (t: Tab) => { mark(`tab-${t}`); setTab(t); setSelectedBlock(null); if (window.innerWidth < 760) setSidebarCollapsed(true); };
+  const docName = file?.name ?? sample ?? 'No page selected';
+
+  return <div className={`app-shell ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
+    <aside className="app-sidebar" aria-label="Workspace">
+      <div className="brand"><span className="brand-mark" aria-hidden>✳</span><div className="sidebar-label"><strong>Spec</strong><small>Clinical record extraction</small></div>
+        <button className="icon-button" aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} onClick={() => setSidebarCollapsed(v => !v)}>{sidebarCollapsed ? '›' : '‹'}</button></div>
+      <nav className="steps" aria-label="Method">
+        <span className="nav-heading sidebar-label">Method</span>
+        {steps.map(s => <button key={s.id} data-demo={`tab-${s.id}`} className={tab === s.id ? 'active' : ''} aria-current={tab === s.id ? 'page' : undefined} title={s.label} onClick={() => go(s.id)}>
+          <span className="step-n">{s.n}</span><span className="sidebar-label">{s.label}</span>{s.hint && <small className="sidebar-label">{s.hint}</small>}</button>)}
+        <span className="nav-heading sidebar-label">Alternative method</span>
+        <button data-demo="tab-lines" className={tab === 'lines' ? 'active' : ''} title="Line reading" onClick={() => go('lines')}><span className="step-n">↳</span><span className="sidebar-label">Line reading</span></button>
       </nav>
-      <div className="sidebar-document">
-        {sidebarCollapsed ? <button className="sidebar-page-shortcut" title="Choose a page" aria-label="Choose a page" onClick={() => setSidebarCollapsed(false)}>▧</button> : <>
-          <span className="eyebrow">Document</span>
-          {samples.length > 0 && <label className="page-picker" data-demo="page">Page<select disabled={busy} title={file?.name ?? sample ?? 'Choose a page'} value={file ? '' : sample ?? ''} onChange={event => { mark('page'); setSample(event.target.value || null); setFile(null); }}>{file && <option value="">{file.name}</option>}{samples.map(item => <option key={item.name} value={item.name}>{item.name}{item.cached_blocks === item.total_blocks ? ' · saved' : ''}</option>)}</select></label>}
-          <label className={`upload-button ${busy ? 'disabled' : ''}`} title={file?.name ?? 'Upload photo'}><input disabled={busy} type="file" accept="image/png,image/jpeg" onChange={event => { setFile(event.target.files?.[0] ?? null); mark('page'); }} />↑ {file ? 'Replace photo' : 'Upload photo'}</label>
-          <label className="cache-toggle"><input type="checkbox" checked={useCache} disabled={busy} onChange={event => setUseCache(event.target.checked)} />Use saved results</label>
-          <button className="sidebar-input-state" onClick={() => setTab('lab')}>{isDegraded(settings) ? '◈ Modified input' : '○ Clean input'} <span>↗</span></button>
-        </>}
+      <div className="doc-card sidebar-label">
+        <span className="nav-heading">Current page</span>
+        {source && <img src={source} alt="" />}
+        <b title={docName}>{docName}</b>
+        <small>{isDegraded(settings) ? 'Degraded input' : 'Clean input'} · {structured ? `${countTemplateFields(parsedTemplate ?? {})} fields` : 'plain text'} · {useCache ? 'cached replay' : 'live'}</small>
       </div>
-      <div className="sidebar-footer"><button className={`demo-toggle ${demo ? 'on' : ''}`} aria-label="Guided demo" aria-pressed={demo} onClick={() => { setSidebarCollapsed(false); setDemo(value => !value); }} title="Guided demo"><span aria-hidden>▷</span><span className="sidebar-label">Guided demo{demo ? ' · on' : ''}</span></button><p className="sidebar-label small muted">Experimental workspace<br />Agreement needs verification.</p></div>
+      <div className="sidebar-foot"><button className={`demo-toggle ${demo ? 'on' : ''}`} aria-pressed={demo} onClick={() => { setSidebarCollapsed(false); setDemo(v => !v); }}><span aria-hidden>▷</span><span className="sidebar-label">Guided demo{demo ? ' · on' : ''}</span></button>
+        <p className="sidebar-label">Research prototype. Agreement is not a guarantee of correctness.</p></div>
     </aside>
     <div className="app-main">
-      <header className="workspace-runbar">
-        <div className="workspace-identity"><h1>{workspaceTitle}</h1><span title={file?.name ?? sample ?? 'Choose a document'}>{file?.name ?? sample ?? 'Choose a document'}</span></div>
-        <div className="workspace-run-actions"><span className="run-status"><span className="live-dot" />{segmentationBusy ? 'Reading lines…' : busy ? `${completedSteps} completed` : active ? `${active.seconds.toFixed(1)}s last run` : 'Ready'}</span>
-          {(running || retryRunning) && <button className="stop-waiting" onClick={stopWaiting}>Stop waiting</button>}
-          <button ref={outputSettingsTrigger} className={`output-settings-trigger ${templateError ? 'has-error' : ''}`} onClick={() => setOutputSettingsOpen(true)} disabled={busy || !blocks.length} aria-haspopup="dialog"><span aria-hidden>⚙</span><span>{templateError ? 'Fix output fields' : structured ? `Output · ${countTemplateFields(parsedTemplate ?? {})} fields` : 'Output · Plain text'}</span></button>
-          {tab !== 'segments' && tab !== 'output' && <button className="primary" data-demo="run" onClick={() => run()} disabled={busy || !source || !blocks.length || Boolean(templateError)}>{running ? 'Running…' : 'Run pipeline →'}</button>}
+      <header className="runbar">
+        <div className="runbar-title"><h1>{TITLES[tab][0]}</h1><p>{TITLES[tab][1]}</p></div>
+        <div className="runbar-actions">
+          <span className={`run-state ${busy ? 'live' : ''}`}><span className="pulse" />{segmentationBusy ? 'Reading lines…' : busy ? `Running · ${completedSteps} steps done` : active ? `Last run ${active.seconds.toFixed(1)}s · ${active.id.slice(0, 8)}` : 'Ready'}</span>
+          {(running || retryRunning) && <button onClick={stopWaiting}>Stop waiting</button>}
+          {templateError && <button className="warn-button" onClick={() => setOutputSettingsOpen(true)} title={templateError}>Fix output schema</button>}
+          {tab !== 'lines' && next[tab] && !busy && fullRuns.length > 0 && <button onClick={() => go(next[tab]!)}>Next: {TITLES[next[tab]!][0]} →</button>}
+          {tab !== 'lines' && <button className="primary" data-demo="run" onClick={() => run()} disabled={busy || !source || !blocks.length || Boolean(templateError) || activeSources.length === 0}>{running ? 'Running…' : 'Run pipeline'}</button>}
         </div>
       </header>
-    {error && <div className="error-banner" role="alert"><span>{error}</span><button onClick={() => setError(null)}>Dismiss</button></div>}
-    {!blocks.length ? <main className="empty-state"><h2>{error ? 'Pipeline unavailable' : 'Connecting to the pipeline…'}</h2><p className="muted">Start the API on port 8000 and reload to connect.</p><button onClick={() => window.location.reload()}>Reload</button></main> : <>
-      {tab === 'pipeline' && <main className="pipeline-view"><div className="pipeline-toolbar"><div><h2>One page, multiple readings.</h2><p className="muted">Toggle branches, inspect outputs, then test how agreement behaves under stress.</p></div><div className="preset-row" data-demo="presets"><button disabled={busy} onClick={useOcrBranches}>OCR only · Latin + Hindi</button><button disabled={busy} onClick={() => preset(false)}>Latin + vision</button><button disabled={busy} onClick={() => preset(true)}>All reading paths</button><button disabled={!agreement} onClick={() => setTab('review')}>Inspect field evidence →</button></div></div><div className="reader-picker-row"><PhotoReaderPicker label="Read the photo with" readers={photoReaders(blocks)} enabledBlocks={enabled} onSetEnabled={setBlocksEnabled} busy={busy} /><PhotoReaderPicker label="Read the text with" readers={textReaders(blocks)} enabledBlocks={enabled} onSetEnabled={setBlocksEnabled} busy={busy} /></div><div className="graph-canvas" data-demo="graph"><PipelineGraph blocks={visibleBlocks} enabledBlocks={enabled} onToggle={toggle} graphState={graph} onNodeClick={id => { mark('inspect'); setSelectedBlock(id); }} /></div><div className="pipeline-footer"><span>{enabled.size} blocks enabled · {completedSteps} completed</span><span>Review labels and crop retries are recorded in Experiments.</span></div></main>}
-      {tab === 'lab' && <main className="workspace-content"><ExperimentLab source={source} settings={settings} onChange={setSettings} running={busy} runDisabled={Boolean(templateError)} onRun={() => run()} onBaseline={() => { setSettings(CLEAN); run(CLEAN); }} results={<RunOutputs state={graph} experiment={active} blocks={blocks} running={running} onReview={() => setTab('review')} onHistory={() => setTab('results')} onUseOcr={useOcrBranches} onBaseline={isDegraded(settings) && source && !templateError ? () => { setSettings(CLEAN); run(CLEAN); } : undefined} />} /></main>}
-      {tab === 'review' && <main className="workspace-content">{active?.outputConfig?.structured === false ? <div className="lab-card empty-state"><h2>This run produced plain text.</h2><p>Field agreement and field review are available for structured JSON runs.</p><button onClick={() => setTab('lab')}>View plain text results →</button></div> : <ReviewWorkspace state={graph} blocks={blocks} experiment={active} threshold={threshold} onThreshold={setThreshold} onReview={review} onRetry={retry} retryState={retryGraph} retryRunning={retryRunning} retryField={retryField} />}</main>}
-      <main className="workspace-content" style={{ display: tab === 'segments' ? undefined : 'none' }}><SegmentationWorkspace source={source} sourceName={file?.name ?? sample ?? 'Page'} settings={settings} structured={structured} template={parsedTemplate} templateError={templateError} busy={busy} onOutput={setLineOutput} onShowOutput={() => setTab('output')} onBusy={value => { if (value) mark('lines'); setSegmentationBusy(value); }} /></main>
-      {tab === 'output' && <main className="workspace-content">
-        <LineOutput output={lineOutput} onRead={() => setTab('segments')} />
-        <RunOutputs state={graph} experiment={active} blocks={blocks} running={running} onReview={() => setTab('review')} onHistory={() => setTab('results')} onUseOcr={useOcrBranches} />
+      {error && <div className="error-banner" role="alert"><span>{error}</span><button onClick={() => setError(null)}>Dismiss</button></div>}
+      {!blocks.length ? <main className="view"><div className="empty"><h2>{error ? 'Pipeline unavailable' : 'Connecting to the pipeline…'}</h2><p>Start the API on port 8000 and reload.</p><button onClick={() => window.location.reload()}>Reload</button></div></main> : <main className="workspace">
+        {tab === 'setup' && <SetupView blocks={blocks} visibleBlocks={visibleBlocks} enabled={enabled} busy={busy} graph={graph}
+          onToggle={toggle} onSetEnabled={(ids, on) => { mark('preset'); setBlocksEnabled(ids, on); }} onInspect={id => { mark('inspect'); setSelectedBlock(id); }}
+          samples={samples} sample={sample} file={file} source={source}
+          onSample={name => { mark('page'); setSample(name || null); }} onFile={f => { if (f) mark('page'); setFile(f); }}
+          useCache={useCache} onUseCache={setUseCache} settings={settings} onSettings={setSettings}
+          structured={structured} fieldCount={countTemplateFields(parsedTemplate ?? {})} templateError={templateError} onEditSchema={() => setOutputSettingsOpen(true)} />}
+        {tab === 'readings' && <ReadingsView blocks={blocks} graph={graph} enabled={enabled} running={running} onInspect={setSelectedBlock}
+          onConsensus={field => { setFocusField(field ?? null); go('consensus'); }} onSetup={() => go('setup')}
+          onDownload={active ? () => downloadJSON(`run-${active.id}.json`, active) : undefined} />}
+        {tab === 'consensus' && (active?.outputConfig?.structured === false
+          ? <div className="view"><div className="empty"><h2>This run produced plain text</h2><p>Consensus compares structured fields. Switch the output schema back to JSON in Setup.</p><button onClick={() => go('setup')}>Go to Setup</button></div></div>
+          : <ConsensusView blocks={blocks} graph={graph} experiment={active} threshold={threshold} onThreshold={setThreshold} onReview={review} onRetry={retry}
+              retryState={retryGraph} retryRunning={retryRunning} retryField={retryField} focus={focusField} onSetup={() => go('setup')} />)}
+        {tab === 'analysis' && <AnalysisView blocks={blocks} graph={graph} sample={sample} uploaded={Boolean(file)} running={running} threshold={threshold} onSetup={() => go('setup')} />}
+        {tab === 'experiments' && <div className="view" data-demo="results"><ExperimentResults experiments={experiments} active={active} /></div>}
+        <div className="view" style={{ display: tab === 'lines' ? undefined : 'none' }}>
+          <SegmentationWorkspace source={source} sourceName={docName} settings={settings} structured={structured} template={parsedTemplate} templateError={templateError} busy={busy}
+            onOutput={setLineOutput} onShowOutput={() => document.getElementById('line-output')?.scrollIntoView({ behavior: 'smooth' })} onBusy={value => { if (value) mark('lines'); setSegmentationBusy(value); }} />
+          <div id="line-output"><LineOutput output={lineOutput} onRead={() => window.scrollTo({ top: 0, behavior: 'smooth' })} /></div>
+        </div>
       </main>}
-      {tab === 'results' && <main className="workspace-content" data-demo="results"><ExperimentResults experiments={experiments} active={active} /></main>}
-    </>}
     </div>
-    {outputSettingsOpen && <OutputSettings enabled={structured} text={templateText} presets={outputPresets} busy={busy} initialFields={outputFieldDefinitions} onSave={(enabled, text, fields) => { setStructured(enabled); setTemplateText(text); setOutputFieldDefinitions(fields); }} onClose={() => { setOutputSettingsOpen(false); requestAnimationFrame(() => outputSettingsTrigger.current?.focus()); }} />}
+    {outputSettingsOpen && <OutputSettings enabled={structured} text={templateText} presets={outputPresets} busy={busy} initialFields={outputFieldDefinitions} onSave={(enabled, text, fields) => { setStructured(enabled); setTemplateText(text); setOutputFieldDefinitions(fields); }} onClose={() => setOutputSettingsOpen(false)} />}
     {demo && !outputSettingsOpen && blocks.length > 0 && <DemoGuide steps={demoSteps} tab={tab} onClose={() => setDemo(false)} />}
     <OutputPanel block={blocks.find(b => b.id === selectedBlock) ?? null} blocks={blocks} graphState={graph} onClose={() => setSelectedBlock(null)} />
   </div>;

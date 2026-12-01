@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-export type DemoTab = 'pipeline' | 'lab' | 'review' | 'results' | 'segments' | 'output';
+export type DemoTab = 'setup' | 'readings' | 'consensus' | 'analysis' | 'experiments' | 'lines';
 export interface DemoStep {
   id: string; target: string;
   /** Workspace the target lives in; omit for header controls visible on every tab. */
@@ -8,7 +8,7 @@ export interface DemoStep {
   title: string; doThis: string; say: string;
   done: boolean; optional?: boolean;
 }
-const TAB_LABEL: Record<DemoTab, string> = { pipeline: 'Pipeline', lab: 'Stress test', review: 'Evidence & review', results: 'Experiments', segments: 'Line reading', output: 'Output' };
+const TAB_LABEL: Record<DemoTab, string> = { setup: 'Setup', readings: 'Readings', consensus: 'Consensus', analysis: 'Analysis', experiments: 'Experiments', lines: 'Line reading' };
 
 /** Puts a pulsing numbered label on the element with `data-demo={target}`. Attributes are set
  *  directly on the DOM node so React re-renders of className don't wipe the highlight. */

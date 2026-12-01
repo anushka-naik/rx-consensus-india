@@ -222,7 +222,7 @@ export function PipelineGraph({ blocks, enabledBlocks, onToggle, graphState, onN
         fitView
         fitViewOptions={FIT_VIEW_OPTIONS}
       >
-        <Background color="#dfe4ea" gap={20} size={1.2} />
+        <Background color="#e2ded5" gap={20} size={1.2} />
       </ReactFlow>
     </div>
   );

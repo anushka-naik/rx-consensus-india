@@ -3,7 +3,8 @@ Run with the API on :8000 and Vite on :5173."""
 from playwright.sync_api import expect, sync_playwright
 with sync_playwright() as p:
     b = p.chromium.launch(); pg = b.new_page(viewport={"width":1600,"height":950})
-    pg.goto("http://localhost:5173/"); expect(pg.get_by_role("group", name="Read the text with")).to_be_visible(timeout=30000)
+    pg.goto("http://localhost:5173/")
+    pg.locator("nav.sidebar-nav button", has_text="Pipeline").click(); expect(pg.get_by_role("group", name="Read the text with")).to_be_visible(timeout=30000)
     pg.get_by_role("combobox").first.select_option("prescription_handwritten_devanagari.png")
     tg = pg.get_by_role("group", name="Read the text with")
     for name in ("Surya", "PaddleOCR"):

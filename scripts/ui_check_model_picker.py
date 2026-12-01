@@ -29,6 +29,7 @@ def main() -> int:
         browser = p.chromium.launch()
         page = browser.new_page(viewport={"width": 1600, "height": 950})
         page.goto("http://localhost:5173/")
+        page.locator("nav.sidebar-nav button", has_text="Pipeline").click()
         expect(page.get_by_role("group", name="Read the photo with")).to_be_visible(timeout=20000)
 
         for name in ("MedGemma",):
@@ -46,7 +47,7 @@ def main() -> int:
         page.get_by_role("button", name="Close").click()
 
         page.get_by_role("group", name="Read the photo with").get_by_role("button", name="All", exact=True).click()
-        expect(page.get_by_role("button", name="All", exact=True)).to_have_attribute("aria-pressed", "true")
+        expect(page.get_by_role("group", name="Read the photo with").get_by_role("button", name="All", exact=True)).to_have_attribute("aria-pressed", "true")
         run_pipeline(page)
         open_agreement(page)
         for name in ("MedGemma", "Qwen2.5-VL"):

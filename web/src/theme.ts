@@ -5,21 +5,21 @@
  * chosen dark enough to read as text on white.
  */
 export const colors = {
-  canvas: "#f5f5f7",
+  canvas: "#f6f5f1",
   surface: "#ffffff",
-  surfaceRaised: "#f0f0f2",
-  border: "#e5e5ea",
-  borderStrong: "#c7c7cc",
-  text: "#1d1d1f",
-  textMuted: "#6e6e73",
-  accent: "#0071e3",
-  accentSoft: "#eaf3ff",
+  surfaceRaised: "#f1efe9",
+  border: "#e3e0d8",
+  borderStrong: "#c9c5bb",
+  text: "#1b1e24",
+  textMuted: "#6c707a",
+  accent: "#2547a6",
+  accentSoft: "#eaeff9",
   onAccent: "#ffffff",
   status: {
     idle: "#aeaeb2",
-    running: "#0071e3",
-    done: "#248a3d",
-    error: "#d70015",
+    running: "#2547a6",
+    done: "#1e7a4c",
+    error: "#b3261e",
     skipped: "#aeaeb2",
   },
 } as const;
@@ -27,9 +27,9 @@ export const colors = {
 /** Agreement verdicts: agree reads as "confirmed", majority as "caution",
  * conflict as "needs review". */
 export const agreementColors = {
-  agree: "#248a3d",
-  majority: "#c93400",
-  conflict: "#d70015",
+  agree: "#1e7a4c",
+  majority: "#a95a07",
+  conflict: "#b3261e",
 } as const;
 
 export type StatusKey = keyof typeof colors.status;

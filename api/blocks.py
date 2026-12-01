@@ -155,6 +155,9 @@ TRANSLATOR_NAME = {s.translate_id: s.translator for s in SOURCES}
 PHOTO_READER_FOR = {f"extract_{r.key}_image": r for r in PHOTO_READERS}
 
 
+from pipeline.safety_checks import check_readers, check_record  # noqa: E402
+
+
 def _agreement(inputs: dict, compare: Callable[[dict], dict]) -> dict:
     by_extractor = {EXTRACTOR_FOR[dep]: out for dep, out in inputs["by_dep"].items()}
     result = compare({src: out.get("fields") for src, out in by_extractor.items()})
@@ -165,6 +168,9 @@ def _agreement(inputs: dict, compare: Callable[[dict], dict]) -> dict:
     for row in result["rows"]:
         row["diagnosis"] = diagnose(row, before_rows.get(row["field"]))
     result["diagnosis_summary"] = summarize(result["rows"])
+    # Flags only; no value is changed (src/pipeline/safety_checks.py).
+    result["safety"] = check_record(result["rows"])
+    result["safety_by_reader"] = check_readers(result["rows"])
     return result
 
 
